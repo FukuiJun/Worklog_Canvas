@@ -25,6 +25,7 @@ from .settings_dialog import SettingsDialog
 from .state import AppState
 from .summary_tab import SummaryTab
 from .task_list_tab import TaskListTab
+from .plan_tab import PlanTab
 from .team_tab import TeamTab
 from .timeline_view import TimelineTab
 
@@ -77,10 +78,12 @@ class MainWindow(QMainWindow):
         self.task_list = TaskListTab(state)
         self.summary = SummaryTab(state)
         self.team = TeamTab(state)
+        self.plan = PlanTab(state)
         self.tabs.addTab(self.timeline, "タイムライン")
         self.tabs.addTab(self.task_list, "タスク一覧")
         self.tabs.addTab(self.summary, "集計・週報")
         self.tabs.addTab(self.team, "チーム")
+        self.tabs.addTab(self.plan, "全体予定")
         central = QWidget()
         cl = QVBoxLayout(central)
         cl.setContentsMargins(16, 14, 16, 8)
@@ -226,6 +229,8 @@ class MainWindow(QMainWindow):
                 self.fill_users()
         if self.team._loaded:
             self.team.reload()
+        if self.plan._loaded:
+            self.plan.reload()
         self.show_message("読み込み直しました", error=False)
 
     def open_settings(self) -> None:
