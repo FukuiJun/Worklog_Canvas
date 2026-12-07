@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..core import plan, team
 from ..core import timeutil as tu
+from ..core.timeline import add_months as tl_add_months
 from ..core.colors import UNCATEGORIZED_COLOR
 from ..core.models import KIND_TASK, STATUS_DONE
 from . import theme
@@ -84,8 +85,13 @@ class GanttHeader(QWidget):
         while d <= g.end:
             x = g.x(d)
             if d.day == 1 or d == g.start:  # 月の境目
-                p.setPen(QColor(theme.TEXT))
-                p.drawText(QRectF(x + 4, 0, 120, top_h), Qt.AlignBottom | Qt.AlignLeft, f"{d.year}年{d.month}月")
+                month_label = f"{d.year}年{d.month}月"
+                # 表示の始まりが月末近くなら、すぐ次の月の見出しと重なるので始まりの見出しは出さない
+                next_first = tl_add_months(d.replace(day=1), 1)
+                room = (next_first - d).days * g.day_w
+                if d.day == 1 or room >= fm.horizontalAdvance(month_label) + 12:
+                    p.setPen(QColor(theme.TEXT))
+                    p.drawText(QRectF(x + 4, 0, 120, top_h), Qt.AlignBottom | Qt.AlignLeft, month_label)
                 if d != g.start:
                     p.setPen(QPen(QColor(theme.LINE), 1))
                     p.drawLine(QPointF(x, 4), QPointF(x, HEADER_H))
