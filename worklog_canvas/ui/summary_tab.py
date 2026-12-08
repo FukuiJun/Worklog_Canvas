@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import aggregate as ag
+from ..core.models import category_label
 from ..core import colors
 from ..core import timeutil as tu
 from .charts import DailyStackChart, Legend, ProgressMeter, TaskBarChart
@@ -296,7 +297,8 @@ class SummaryPage(QWidget):
         for r, row in enumerate(rows):
             task = row.task
             t.setItem(r, 0, QTableWidgetItem(task.name))
-            cat = QTableWidgetItem(color_icon(self.state.task_color(task)), task.category or ag.UNCATEGORIZED_LABEL)
+            cat = QTableWidgetItem(color_icon(self.state.task_color(task)),
+                                   category_label(task.category_path) or ag.UNCATEGORIZED_LABEL)
             t.setItem(r, 1, cat)
             t.setItem(r, 2, QTableWidgetItem(task.status))
             t.setCellWidget(r, 3, ProgressMeter(task.progress, self.state.task_color(task)))

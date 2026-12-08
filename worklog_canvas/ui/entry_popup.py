@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel, QLineEdit, QListWid
 
 from ..core import timeline as tl
 from ..core import timeutil as tu
-from ..core.models import KIND_ONEOFF, KIND_TASK, ONEOFF_TITLE_MAX, Task
+from ..core.models import KIND_ONEOFF, KIND_TASK, ONEOFF_TITLE_MAX, Task, category_label
 from .widgets import color_icon, error_label, show_error
 
 
@@ -114,7 +114,7 @@ class EntryPopup(QDialog):
         for t in tl.filter_tasks(self._tasks, text):
             item = QListWidgetItem(color_icon(self._color_of(t)), t.name)
             item.setData(Qt.UserRole, t.id)
-            item.setToolTip(f"{t.name}\n{t.id}　{t.category or '（カテゴリなし）'}　{t.status}")
+            item.setToolTip(f"{t.name}\n{t.id}　{category_label(t.category_path) or '（カテゴリなし）'}　{t.status}")
             self.list.addItem(item)
         self.list.setCurrentRow(-1)
         self._explicit = False

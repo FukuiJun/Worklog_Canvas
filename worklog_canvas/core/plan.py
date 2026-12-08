@@ -1,6 +1,6 @@
 """全体予定（F-11）: 全メンバーの業務タスクを集めて、ガントチャート用にまとめる。
 
-- カテゴリ＝プロジェクト、サブカテゴリ＝工程として束ねる（カテゴリなしは「（未分類）」）。
+- カテゴリ（製品 → 分野 → 工程 …、最大4段）ごとに入れ子で束ねる（カテゴリなしは「（未分類）」）。
 - 棒の期間: 開始日〜完了予定日。開始日がなければ完了予定日（なければ期限）の1日分、
   完了予定日がなければ期限まで。日付が1つもないタスクは「日付未設定」にまとめる。
 - 対象は業務タスクだけ（日常・定期タスクは進捗を追わないので出さない）。
@@ -52,12 +52,12 @@ class PlanTask:
 
 @dataclass
 class PlanGroup:
-    """プロジェクト（カテゴリ）または工程（サブカテゴリ）。"""
-    key: str  # 折りたたみの状態を覚えるための名前（例: 「設計」「設計/回路」）
+    """カテゴリ（入れ子）。"""
+    key: str  # 折りたたみの状態を覚えるための名前（例: 「製品A」「製品A/回路」）
     name: str
     category: str  # 色を決めるカテゴリ名（未分類は ""）
     tasks: list[PlanTask] = field(default_factory=list)  # 直下のタスク
-    children: list["PlanGroup"] = field(default_factory=list)  # 工程
+    children: list["PlanGroup"] = field(default_factory=list)  # 下の段のカテゴリ
 
     def all_tasks(self) -> list[PlanTask]:
         out = list(self.tasks)
@@ -125,11 +125,21 @@ def _sort_key(pt: PlanTask):
     return s[0], s[1], pt.member, pt.task.id
 
 
-def build_plan(members: Iterable, today: _dt.date, me: str | None = None, member: str | None = None,
-               project: str | None = None, mode: str = MODE_OPEN) -> tuple[list[PlanGroup], list[PlanTask]]:
-    """members（team.Member の並び）から、プロジェクト→工程→タスクの並びを作る。
+def in_category(task: Task, path) -> bool:
+    """task がカテゴリ path（枝を含むパス）の中にあるか。path が [「（未分類）」] ならカテゴリなしのタスク。"""
+    if not path:
+        return True
+    path = list(path)
+    if path == [UNCATEGORIZED]:
+        return not task.category
+    return task.category_path[:len(path)] == path
 
-    member はユーザー名、project はカテゴリ名（「（未分類）」も可）で絞り込む。
+
+def build_plan(members: Iterable, today: _dt.date, me: str | None = None, member: str | None = None,
+               category=None, mode: str = MODE_OPEN) -> tuple[list[PlanGroup], list[PlanTask]]:
+    """members（team.Member の並び）から、カテゴリ（入れ子）→タスクの並びを作る。
+
+    member はユーザー名、category はカテゴリのパス（枝を含む。その下すべてを含む。[「（未分類）」] も可）で絞り込む。
     戻り値: (日付のあるタスクのグループ, 日付未設定のタスク)
     """
     tasks: list[PlanTask] = []
@@ -139,32 +149,34 @@ def build_plan(members: Iterable, today: _dt.date, me: str | None = None, member
         if member and m.username != member:
             continue
         for t in m.repo.tasks:
-            if not t.is_work:
-                continue
-            cat = t.category or UNCATEGORIZED
-            if project and cat != project:
+            if not t.is_work or not in_category(t, category):
                 continue
             pt = PlanTask(m.username, m.display_name, t, bar_span(t), flags(t, today), m.username == me)
             if _match_mode(pt, mode):
                 tasks.append(pt)
     undated = sorted((t for t in tasks if t.span is None), key=_sort_key)
-    groups: dict[str, PlanGroup] = {}
+    roots: dict[str, PlanGroup] = {}
     for pt in sorted((t for t in tasks if t.span is not None), key=_sort_key):
-        cat = pt.task.category
-        name = cat or UNCATEGORIZED
-        g = groups.setdefault(name, PlanGroup(name, name, cat))
-        sub = pt.task.subcategory if cat else ""
-        if sub:
-            child = next((c for c in g.children if c.name == sub), None)
+        path = pt.task.category_path or [UNCATEGORIZED]
+        g = roots.get(path[0])
+        if g is None:
+            g = roots[path[0]] = PlanGroup(path[0], path[0], pt.task.category)
+        for k in range(1, len(path)):
+            child = next((c for c in g.children if c.name == path[k]), None)
             if child is None:
-                child = PlanGroup(f"{name}/{sub}", sub, cat)
+                child = PlanGroup("/".join(path[:k + 1]), path[k], pt.task.category)
                 g.children.append(child)
-            child.tasks.append(pt)
-        else:
-            g.tasks.append(pt)
-    ordered = sorted(groups.values(), key=lambda g: (g.name == UNCATEGORIZED, g.span[0], g.name))
-    for g in ordered:
+            g = child
+        g.tasks.append(pt)
+
+    def sort_children(g: PlanGroup) -> None:
         g.children.sort(key=lambda c: (c.span[0], c.name))
+        for c in g.children:
+            sort_children(c)
+
+    ordered = sorted(roots.values(), key=lambda g: (g.name == UNCATEGORIZED, g.span[0], g.name))
+    for g in ordered:
+        sort_children(g)
     return ordered, undated
 
 

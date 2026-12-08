@@ -1,19 +1,20 @@
-"""設定画面: 表示名、データフォルダ、タイムラインの表示時間帯（Q-05）、カテゴリ・サブカテゴリの変更・削除（仕様 5.2）。"""
+"""設定画面: 表示名、データフォルダ、タイムラインの表示時間帯（Q-05）、カテゴリの追加・変更・削除（仕様 5.2）。"""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog,
+    QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
 from ..core import timeutil as tu
-from ..core.models import ValidationError
+from ..core.models import MAX_CATEGORY_DEPTH, ValidationError, category_label
 from ..core.repository import CategoryInUseError
 from .state import AppState
-from .task_dialog import CategoryDialog, add_subcategory_dialog
-from .widgets import color_icon, error_label, show_error
+from .task_dialog import BranchDialog
+from .widgets import color_icon, error_label, iter_categories, show_error
 
 
 class SettingsDialog(QDialog):
@@ -35,12 +36,12 @@ class SettingsDialog(QDialog):
         folder_box = QWidget()
         fl = QHBoxLayout(folder_box)
         fl.setContentsMargins(0, 0, 0, 0)
-        self.folder_label = QLabel(str(state.folder.root))
-        self.folder_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.folder_label.setWordWrap(True)
+        self.category_label = QLabel(str(state.folder.root))
+        self.category_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.category_label.setWordWrap(True)
         btn_folder = QPushButton("変更…")
         btn_folder.clicked.connect(self._change_folder)
-        fl.addWidget(self.folder_label, 1)
+        fl.addWidget(self.category_label, 1)
         fl.addWidget(btn_folder)
         form.addRow("データフォルダ", folder_box)
 
@@ -63,30 +64,35 @@ class SettingsDialog(QDialog):
 
         cat_group = QGroupBox("カテゴリ（全員共通）")
         cl = QVBoxLayout(cat_group)
-        self.cat_list = QTreeWidget()  # カテゴリの下にサブカテゴリをぶら下げる
+        self.cat_list = QTreeWidget()  # カテゴリと、そこから枝分かれした枝（最大4段）
         self.cat_list.setHeaderHidden(True)
-        self.cat_list.setFixedHeight(180)
+        self.cat_list.setMinimumHeight(150)  # 窓の高さに合わせて伸びる（狭い画面でもボタンと重ならない）
         cl.addWidget(self.cat_list)
         row = QHBoxLayout()
         self.btn_cat_add = QPushButton("カテゴリを追加…")
-        self.btn_sub_add = QPushButton("サブカテゴリを追加…")
-        self.btn_sub_add.setToolTip("選んでいるカテゴリの下に追加します")
+        self.btn_cat_add.setToolTip("一番上のカテゴリ（製品など）を追加します")
+        self.btn_sub_add = QPushButton("枝を追加…")
+        self.btn_sub_add.setToolTip("選んでいるカテゴリ（または枝）から枝分かれさせます")
+        self.btn_cat_color = QPushButton("色を変更…")
+        self.btn_cat_color.setToolTip("選んでいるカテゴリの色を変える（枝はカテゴリの色になります）")
         self.btn_cat_rename = QPushButton("名前を変更…")
         self.btn_cat_delete = QPushButton("削除")
-        for b in (self.btn_cat_add, self.btn_sub_add, self.btn_cat_rename, self.btn_cat_delete):
+        for b in (self.btn_cat_add, self.btn_sub_add, self.btn_cat_color, self.btn_cat_rename, self.btn_cat_delete):
             b.setEnabled(editable)
             row.addWidget(b)
         row.addStretch()
         cl.addLayout(row)
-        hint = QLabel("名前の変更と削除は、そのカテゴリ（サブカテゴリ）を使うタスクが自分のデータに0件のときだけできます。"
-                      "サブカテゴリの色はカテゴリと同じです。")
+        hint = QLabel(f"カテゴリから枝分かれさせて{MAX_CATEGORY_DEPTH}段まで分けられます（例: 製品 → 分野 → 工程）。"
+                      "色はカテゴリに付きます。名前の変更と削除は、そのカテゴリ・枝（の先）を使うタスクが"
+                      "自分のデータに0件のときだけできます。")
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#666;")
         cl.addWidget(hint)
         self.cat_err = error_label()
         cl.addWidget(self.cat_err)
         self.btn_cat_add.clicked.connect(self._add_category)
-        self.btn_sub_add.clicked.connect(self._add_subcategory)
+        self.btn_sub_add.clicked.connect(self._add_branch)
+        self.btn_cat_color.clicked.connect(self._change_color)
         self.btn_cat_rename.clicked.connect(self._rename_category)
         self.btn_cat_delete.clicked.connect(self._delete_category)
 
@@ -99,121 +105,107 @@ class SettingsDialog(QDialog):
         lay.addWidget(cat_group)
         lay.addWidget(self.err)
         lay.addWidget(buttons)
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(660)
         self._fill_categories()
 
     # --- カテゴリ ---
-    def _fill_categories(self, select: tuple[str, str | None] | None = None) -> None:
+    def _fill_categories(self, select=None) -> None:
         self.state.reload_categories()
         self.cat_list.clear()
-        counts: dict[tuple[str, str | None], int] = {}
+        counts: dict[tuple, int] = {}
         for t in self.state.own_repo.tasks:
-            counts[(t.category, None)] = counts.get((t.category, None), 0) + 1
-            if t.subcategory:
-                counts[(t.category, t.subcategory)] = counts.get((t.category, t.subcategory), 0) + 1
-        for name, color in self.state.category_colors.items():
-            item = QTreeWidgetItem([f"{name}　（自分のタスク {counts.get((name, None), 0)} 件）"])
-            item.setIcon(0, color_icon(color))
-            item.setData(0, Qt.UserRole, name)
-            item.setData(0, Qt.UserRole + 1, None)
-            self.cat_list.addTopLevelItem(item)
-            for sub in self.state.subcategories.get(name, []):
-                child = QTreeWidgetItem([f"{sub}　（{counts.get((name, sub), 0)} 件）"])
-                child.setData(0, Qt.UserRole, name)
-                child.setData(0, Qt.UserRole + 1, sub)
-                item.addChild(child)
-                if select == (name, sub):
-                    self.cat_list.setCurrentItem(child)
-            if select == (name, None):
-                self.cat_list.setCurrentItem(item)
+            path = tuple(t.category_path)
+            for k in range(1, len(path) + 1):
+                counts[path[:k]] = counts.get(path[:k], 0) + 1
+        items: dict[tuple, QTreeWidgetItem] = {}
+        for path, depth in iter_categories(self.state.category_tree):
+            n = counts.get(path, 0)
+            text = f"{path[-1]}　（自分のタスク {n} 件）" if depth == 0 else f"{path[-1]}　（{n} 件）"
+            item = QTreeWidgetItem([text])
+            item.setData(0, Qt.UserRole, path)
+            if depth == 0:
+                item.setIcon(0, color_icon(self.state.category_colors.get(path[0], "#6D4C41")))
+                self.cat_list.addTopLevelItem(item)
+            else:
+                items[path[:-1]].addChild(item)
+            items[path] = item
         self.cat_list.expandAll()
+        if select is not None and tuple(select) in items:
+            self.cat_list.setCurrentItem(items[tuple(select)])
 
-    def _selected(self) -> tuple[str, str | None] | None:
-        """選んでいる行（カテゴリ名, サブカテゴリ名 or None）。"""
+    def _selected(self) -> tuple | None:
+        """選んでいるカテゴリのパス。"""
         item = self.cat_list.currentItem()
-        return (item.data(0, Qt.UserRole), item.data(0, Qt.UserRole + 1)) if item else None
-
-    def _selected_category(self) -> str | None:
-        sel = self._selected()
-        return sel[0] if sel and sel[1] is None else None
-
-    def _add_subcategory(self) -> None:
-        sel = self._selected()
-        if not sel:
-            show_error(self.cat_err, "サブカテゴリを追加するカテゴリを選んでください")
-            return
-        name = add_subcategory_dialog(self, self.state, sel[0])
-        if name:
-            show_error(self.cat_err, None)
-            self._fill_categories((sel[0], name))
+        return tuple(item.data(0, Qt.UserRole)) if item else None
 
     def _add_category(self) -> None:
-        if CategoryDialog(self.state, self).exec():
-            self._fill_categories()
+        dlg = BranchDialog(self.state, (), self)
+        if dlg.exec():
+            self._fill_categories(dlg.created_path)
+
+    def _add_branch(self) -> None:
+        sel = self._selected()
+        if not sel:
+            show_error(self.cat_err, "枝分かれさせるカテゴリ（または枝）を選んでください")
+            return
+        if len(sel) >= MAX_CATEGORY_DEPTH:
+            show_error(self.cat_err, f"枝はカテゴリを含めて{MAX_CATEGORY_DEPTH}段までです")
+            return
+        dlg = BranchDialog(self.state, sel, self)
+        if dlg.exec():
+            show_error(self.cat_err, None)
+            self._fill_categories(dlg.created_path)
+
+    def _change_color(self) -> None:
+        sel = self._selected()
+        if not sel:
+            show_error(self.cat_err, "色を変えるカテゴリを選んでください")
+            return
+        name = sel[0]  # 枝を選んでいるときは、そのカテゴリの色
+        c = QColorDialog.getColor(QColor(self.state.category_colors.get(name, "#6D4C41")), self,
+                                  f"「{name}」の色を選ぶ")
+        if not c.isValid():
+            return
+        try:
+            self.state.folder.set_category_color(name, c.name().upper())
+        except (ValidationError, KeyError, OSError) as e:
+            show_error(self.cat_err, str(e) if not isinstance(e, KeyError) else "カテゴリが見つかりません")
+            return
+        show_error(self.cat_err, None)
+        self._fill_categories(sel)
 
     def _rename_category(self) -> None:
         sel = self._selected()
-        if sel and sel[1] is not None:
-            self._rename_subcategory(*sel)
+        if not sel:
             return
-        name = self._selected_category()
-        if not name:
-            return
-        new, ok = QInputDialog.getText(self, "カテゴリ名の変更", "新しいカテゴリ名", text=name)
-        if not ok or new.strip() == name:
+        new, ok = QInputDialog.getText(self, "名前の変更", "新しい名前", text=sel[-1])
+        if not ok or new.strip() == sel[-1]:
             return
         try:
-            self.state.folder.rename_category(name, new.strip(), self.state.own_repo.tasks)
+            self.state.folder.rename_category_path(list(sel), new.strip(), self.state.own_repo.tasks)
         except (CategoryInUseError, ValidationError, KeyError, OSError) as e:
             show_error(self.cat_err, str(e) if not isinstance(e, KeyError) else "カテゴリが見つかりません")
             return
         show_error(self.cat_err, None)
-        self._fill_categories()
-
-    def _rename_subcategory(self, cat: str, sub: str) -> None:
-        new, ok = QInputDialog.getText(self, "サブカテゴリ名の変更", "新しいサブカテゴリ名", text=sub)
-        if not ok or new.strip() == sub:
-            return
-        try:
-            self.state.folder.rename_subcategory(cat, sub, new.strip(), self.state.own_repo.tasks)
-        except (CategoryInUseError, ValidationError, KeyError, OSError) as e:
-            show_error(self.cat_err, str(e) if not isinstance(e, KeyError) else "サブカテゴリが見つかりません")
-            return
-        show_error(self.cat_err, None)
-        self._fill_categories((cat, new.strip()))
-
-    def _delete_subcategory(self, cat: str, sub: str) -> None:
-        if QMessageBox.question(self, "サブカテゴリの削除",
-                                f"サブカテゴリ「{cat} › {sub}」を削除しますか？") != QMessageBox.Yes:
-            return
-        try:
-            self.state.folder.delete_subcategory(cat, sub, self.state.own_repo.tasks)
-        except (CategoryInUseError, KeyError, OSError) as e:
-            show_error(self.cat_err, str(e) if not isinstance(e, KeyError) else "サブカテゴリが見つかりません")
-            return
-        show_error(self.cat_err, None)
-        self._fill_categories((cat, None))
+        self._fill_categories((*sel[:-1], new.strip()))
 
     def _delete_category(self) -> None:
         sel = self._selected()
-        if sel and sel[1] is not None:
-            self._delete_subcategory(*sel)
+        if not sel:
             return
-        name = self._selected_category()
-        if not name:
-            return
-        if QMessageBox.question(self, "カテゴリの削除",
-                                f"カテゴリ「{name}」を削除しますか？\n（他のメンバーのタスクで使われている場合、"
-                                "その人の画面では「（未分類）」の色で表示されます）\n"
-                                "サブカテゴリもいっしょに削除されます。") != QMessageBox.Yes:
+        kind = "カテゴリ" if len(sel) == 1 else "枝"
+        if QMessageBox.question(self, f"{kind}の削除",
+                                f"{kind}「{category_label(sel)}」を、その先の枝ごと削除しますか？\n"
+                                "（他のメンバーのタスクで使われている場合、その人の画面では"
+                                "「（未分類）」の色で表示されます）") != QMessageBox.Yes:
             return
         try:
-            self.state.folder.delete_category(name, self.state.own_repo.tasks)
+            self.state.folder.delete_category_path(list(sel), self.state.own_repo.tasks)
         except (CategoryInUseError, KeyError, OSError) as e:
             show_error(self.cat_err, str(e) if not isinstance(e, KeyError) else "カテゴリが見つかりません")
             return
         show_error(self.cat_err, None)
-        self._fill_categories()
+        self._fill_categories(sel[:-1] or None)
 
     # --- データフォルダ ---
     def _change_folder(self) -> None:
@@ -226,7 +218,7 @@ class SettingsDialog(QDialog):
         except OSError as e:
             show_error(self.err, f"設定を保存できませんでした: {e}")
             return
-        self.folder_label.setText(f"{path}\n（次回の起動から使います。今のデータはコピーされません）")
+        self.category_label.setText(f"{path}\n（次回の起動から使います。今のデータはコピーされません）")
 
     # --- 保存 ---
     def _save(self) -> None:

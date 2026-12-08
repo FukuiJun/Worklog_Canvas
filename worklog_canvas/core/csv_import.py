@@ -2,8 +2,10 @@
 
 - 文字コードは UTF-8（BOM付き）または Shift_JIS を自動判定する。
 - 1行目は見出し（タスク名,カテゴリ,完了予定日,期限）。列は見出しの名前で探すので順番は問わない。
-- タスク名以外は空でよい。categories.json にないカテゴリ・サブカテゴリは自動で追加する。
-- 任意の列: 「サブカテゴリ」「種類」（業務／日常）。
+- タスク名以外は空でよい。categories.json にないカテゴリは自動で追加する。
+- 枝分かれしたカテゴリは「カテゴリ」の列に「製品A/回路/評価」（「＞」区切りも可、最大4段）と書く。
+  旧形式の「サブカテゴリ」の列も使える（カテゴリの次の段として扱う）。
+- 任意の列: 「種類」（業務／日常）。
 - 不正な行はスキップし、行番号（ファイルの行番号。見出しが1行目）と理由を返す。
 """
 from __future__ import annotations
@@ -15,15 +17,14 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .colors import next_category_color
-from .models import TASK_NAME_MAX, TYPE_DAILY, TYPE_WORK, Category, Task
+from .models import CATEGORY_PATH_SEP, TASK_NAME_MAX, TYPE_DAILY, TYPE_WORK, Task
 from .repository import DataFolder, UserRepository
 
 HEADER_NAME = "タスク名"
 HEADER_CATEGORY = "カテゴリ"
 HEADER_PLANNED = "完了予定日"
 HEADER_DEADLINE = "期限"
-HEADER_SUB = "サブカテゴリ"  # 任意（カテゴリがある行だけ。ないサブカテゴリは自動で追加する）
+HEADER_SUB = "サブカテゴリ"  # 旧形式（カテゴリがある行だけ）
 HEADER_TYPE = "種類"  # 任意（業務／日常。空なら業務）
 
 _DATE_RE = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$")
@@ -75,6 +76,12 @@ def parse_date(text: str) -> _dt.date | None:
     return _dt.date(int(m[1]), int(m[2]), int(m[3]))
 
 
+def parse_category(text: str) -> list[str]:
+    """「製品A/回路/評価」「製品A＞回路＞評価」をカテゴリのパスにする。"""
+    text = text.replace("＞", CATEGORY_PATH_SEP).replace(">", CATEGORY_PATH_SEP)
+    return [x.strip() for x in text.split(CATEGORY_PATH_SEP) if x.strip()]
+
+
 def parse(text: str) -> tuple[list[tuple[int, Task]], list[tuple[int, str]]]:
     """CSVの文字列を (行番号, タスク) の一覧とスキップ行に分ける。タスクの id は空。"""
     reader = csv.reader(io.StringIO(text, newline=""))
@@ -85,7 +92,8 @@ def parse(text: str) -> tuple[list[tuple[int, Task]], list[tuple[int, str]]]:
     if HEADER_NAME not in header:
         raise CsvFormatError(f"1行目に見出し「{HEADER_NAME}」がありません")
     col = {name: header.index(name)
-           for name in (HEADER_NAME, HEADER_CATEGORY, HEADER_SUB, HEADER_PLANNED, HEADER_DEADLINE, HEADER_TYPE)
+           for name in (HEADER_NAME, HEADER_CATEGORY, HEADER_SUB, HEADER_PLANNED, HEADER_DEADLINE,
+                         HEADER_TYPE)
            if name in header}
 
     def cell(row: list[str], name: str) -> str:
@@ -106,9 +114,12 @@ def parse(text: str) -> tuple[list[tuple[int, Task]], list[tuple[int, str]]]:
             kind = cell(row, HEADER_TYPE).removesuffix("タスク") or TYPE_WORK
             if kind not in (TYPE_WORK, TYPE_DAILY):
                 raise ValueError(f"種類は「業務」か「日常」にしてください: {kind}（定期タスクは画面から登録）")
-            task = Task(id="", name=name, category=cell(row, HEADER_CATEGORY), subcategory=cell(row, HEADER_SUB),
-                        planned_end=parse_date(cell(row, HEADER_PLANNED)),
+            task = Task(id="", name=name, planned_end=parse_date(cell(row, HEADER_PLANNED)),
                         deadline=parse_date(cell(row, HEADER_DEADLINE)), task_type=kind)
+            path = parse_category(cell(row, HEADER_CATEGORY))
+            if path and cell(row, HEADER_SUB):
+                path.append(cell(row, HEADER_SUB))
+            task.set_category_path(path)
             if not task.is_work:
                 task.clear_work_fields()
             task.validate()
@@ -124,18 +135,8 @@ def import_csv(path: str | Path, folder: DataFolder, repo: UserRepository) -> Im
     raw = Path(path).read_bytes()
     parsed, skipped = parse(decode(raw))
     result = ImportResult(skipped=skipped)
-    known = {c.name: c.color for c in folder.load_categories()}
     for _, task in parsed:
-        if task.category and task.category not in known:
-            color = next_category_color(set(known.values()))
-            folder.add_category(Category(task.category, color))
-            known[task.category] = color
-            result.new_categories.append(task.category)
-    subs = folder.subcategories()
-    for _, task in parsed:
-        if task.subcategory and task.subcategory not in subs.get(task.category, []):
-            folder.add_subcategory(task.category, task.subcategory)
-            subs.setdefault(task.category, []).append(task.subcategory)
-            result.new_categories.append(f"{task.category} › {task.subcategory}")
+        if task.category_path:
+            result.new_categories += folder.ensure_category_path(task.category_path)
     result.tasks = repo.add_tasks([t for _, t in parsed])
     return result

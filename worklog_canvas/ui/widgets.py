@@ -355,3 +355,207 @@ def enable_calendar_hover(date_edit: QDateEdit) -> None:
     if cal is not None and not cal.property("_wc_hover"):
         cal.setProperty("_wc_hover", True)
         _CalendarHover(cal)
+
+
+# --- カテゴリ ---------------------------------------------------------------
+def iter_categories(tree, prefix=()):
+    """カテゴリの木を上から順に (パス, 段の深さ0〜) で返す。"""
+    for node in tree:
+        path = (*prefix, node.name)
+        yield path, len(prefix)
+        yield from iter_categories(node.children, path)
+
+
+class CategoryFilterCombo(QComboBox):
+    """カテゴリの木を字下げして並べたプルダウン。currentData() はパス（tuple）。
+
+    mode="pick": 先頭に「（なし）」（データ ()）。タスクの入力用。
+    mode="filter": 先頭に「すべて」（データ None）、最後に「（未分類）」（データ ("（未分類）",)）。絞り込み用。
+    """
+
+    NONE_LABEL = "（なし）"
+    ALL_LABEL = "すべて"
+    UNCATEGORIZED = "（未分類）"
+
+    def __init__(self, state, mode: str = "pick", parent=None):
+        super().__init__(parent)
+        self.state = state
+        self.mode = mode
+        self.setMaxVisibleItems(20)
+        self.fill()
+
+    def fill(self, select=None) -> None:
+        cur = self.path() if select is None else tuple(select)
+        self.blockSignals(True)
+        self.clear()
+        if self.mode == "filter":
+            self.addItem(self.ALL_LABEL, None)
+        else:
+            self.addItem(self.NONE_LABEL, ())
+        colors = self.state.category_colors
+        for path, depth in iter_categories(self.state.category_tree):
+            if depth == 0:
+                self.addItem(color_icon(colors.get(path[0], "#6D4C41")), path[0], path)
+            else:
+                self.addItem("　" * depth + "└ " + path[-1], path)
+            self.setItemData(self.count() - 1, category_label_text(path), Qt.ToolTipRole)
+        if self.mode == "filter":
+            self.addItem(self.UNCATEGORIZED, (self.UNCATEGORIZED,))
+        self.blockSignals(False)
+        self.set_path(cur)
+
+    def path(self):
+        return self.currentData()
+
+    def display_text(self) -> str:
+        """閉じているときに出す文字。字下げした名前ではなく、パス全体（例: 製品A ＞ 回路 ＞ 評価）。"""
+        path = self.currentData()
+        if path and path != (self.UNCATEGORIZED,):
+            return category_label_text(path)
+        return self.currentText()
+
+    def paintEvent(self, ev):
+        from PySide6.QtWidgets import QStyle, QStyleOptionComboBox, QStylePainter
+        painter = QStylePainter(self)
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        opt.currentText = self.display_text()
+        path = self.currentData()
+        if path and path != (self.UNCATEGORIZED,):
+            opt.currentIcon = color_icon(self.state.category_colors.get(path[0], "#6D4C41"))
+        painter.drawComplexControl(QStyle.CC_ComboBox, opt)
+        painter.drawControl(QStyle.CE_ComboBoxLabel, opt)
+        painter.end()
+
+    def set_path(self, path) -> None:
+        """path を選ぶ。木にないパス（他の人が消したカテゴリなど）は末尾に足して選ぶ。"""
+        if path is None:
+            self.setCurrentIndex(0)
+            return
+        path = tuple(path)
+        for i in range(self.count()):
+            if self.itemData(i) == path:
+                self.setCurrentIndex(i)
+                return
+        if not path:
+            self.setCurrentIndex(0)
+            return
+        self.addItem(category_label_text(path), path)
+        self.setCurrentIndex(self.count() - 1)
+
+
+def category_label_text(path) -> str:
+    from ..core.models import category_label
+    return category_label(path)
+
+
+class CategoryPicker(QWidget):
+    """カテゴリを選ぶと、その下の枝のプルダウンが横に順に出る入力欄（最大4段）。
+
+    [● 次世代基板 ▾] → [回路 ▾] → [評価 ▾]
+    枝のないところでは次のプルダウンを出さない。上の段を変えると下の段は「（枝なし）」に戻る。
+    """
+
+    changed = Signal()
+    NONE_LABEL = "（なし）"
+    NO_BRANCH = "（枝なし）"
+
+    def __init__(self, state, parent=None):
+        super().__init__(parent)
+        from ..core.models import MAX_CATEGORY_DEPTH
+        self.state = state
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        self.combos: list[QComboBox] = []
+        self.arrows: list[QLabel] = []
+        for k in range(MAX_CATEGORY_DEPTH):
+            if k:
+                arrow = QLabel("→")
+                arrow.setStyleSheet("color: #7A8A99;")
+                lay.addWidget(arrow)
+                self.arrows.append(arrow)
+            combo = QComboBox()
+            combo.setMinimumWidth(96)
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            combo.setAccessibleName("カテゴリ" if k == 0 else f"{k}段目の枝")
+            combo.currentIndexChanged.connect(lambda _i, k=k: self._level_changed(k))
+            lay.addWidget(combo)
+            self.combos.append(combo)
+        lay.addStretch()
+        self._building = False
+        self.set_path(())
+
+    # --- 木 ---
+    def _children(self, path) -> list:
+        """path の下の枝（Branch）。path=() ならカテゴリ（Category）。"""
+        nodes = self.state.category_tree
+        for name in path:
+            node = next((n for n in nodes if n.name == name), None)
+            if node is None:
+                return []
+            nodes = node.children
+        return list(nodes)
+
+    def _fill(self, k: int, select) -> None:
+        combo = self.combos[k]
+        combo.blockSignals(True)
+        combo.clear()
+        prefix = self.path_to(k)
+        if k == 0:
+            combo.addItem(self.NONE_LABEL, None)
+            for c in self._children(()):
+                combo.addItem(color_icon(self.state.category_colors.get(c.name, "#6D4C41")), c.name, c.name)
+        else:
+            combo.addItem(self.NO_BRANCH, None)
+            for b in self._children(prefix):
+                combo.addItem(b.name, b.name)
+        if select and combo.findData(select) < 0:  # 木にない名前（他の人が消した枝など）も選べるように
+            combo.addItem(select, select)
+        combo.setCurrentIndex(max(0, combo.findData(select)) if select else 0)
+        combo.blockSignals(False)
+
+    def _show_level(self, k: int, visible: bool) -> None:
+        self.combos[k].setVisible(visible)
+        if k:
+            self.arrows[k - 1].setVisible(visible)
+
+    # --- 値 ---
+    def path_to(self, k: int) -> tuple:
+        """k 段目より上で選んでいるパス。"""
+        out = []
+        for combo in self.combos[:k]:
+            name = combo.currentData() if combo.isVisibleTo(self) or combo is self.combos[0] else None
+            if not name:
+                break
+            out.append(name)
+        return tuple(out)
+
+    def path(self) -> tuple:
+        return self.path_to(len(self.combos))
+
+    def set_path(self, path) -> None:
+        path = tuple(path or ())
+        self._building = True
+        try:
+            for k in range(len(self.combos)):
+                if k == 0 or (len(path) >= k and (self._children(path[:k]) or len(path) > k)):
+                    self._show_level(k, True)
+                    self._fill(k, path[k] if k < len(path) else None)
+                else:
+                    self._show_level(k, False)
+        finally:
+            self._building = False
+        self.changed.emit()
+
+    def refresh(self) -> None:
+        """カテゴリ・枝が増えたときに作り直す（選んでいるものはそのまま）。"""
+        self.set_path(self.path())
+
+    def _level_changed(self, k: int) -> None:
+        if self._building:
+            return
+        self.set_path(self.path_to(k + 1))
+
+    def display_text(self) -> str:
+        return category_label_text(self.path())

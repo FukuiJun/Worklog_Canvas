@@ -42,6 +42,11 @@ PROGRESS_STEP = 5
 
 _COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
+# カテゴリ（タスクの分類。入れ子で最大4段。一番上が製品＝色の付く単位）
+MAX_CATEGORY_DEPTH = 4
+CATEGORY_SEP = " ＞ "  # 画面での区切り（例: 製品A ＞ 回路 ＞ 評価）
+CATEGORY_PATH_SEP = "/"  # CSV などでの区切り。カテゴリ名には使えない
+
 
 class ValidationError(ValueError):
     """入力値が仕様の制約に合わない。field は対象項目名（画面でメッセージを出す位置に使う）。"""
@@ -53,6 +58,28 @@ class ValidationError(ValueError):
 
 
 # --- 検証ヘルパ -----------------------------------------------------------
+def category_label(path) -> str:
+    """カテゴリのパスを「製品A ＞ 回路 ＞ 評価」の形にする。"""
+    return CATEGORY_SEP.join(path)
+
+
+def validate_category_name(name: str) -> str:
+    name = (name or "").strip()
+    if not name:
+        raise ValidationError("名前", "カテゴリ・枝の名前を入力してください")
+    if CATEGORY_PATH_SEP in name:
+        raise ValidationError("名前", f"カテゴリ・枝の名前に「{CATEGORY_PATH_SEP}」は使えません")
+    return name
+
+
+def validate_category_path(path) -> None:
+    if len(path) > MAX_CATEGORY_DEPTH:
+        raise ValidationError("カテゴリ", f"カテゴリは枝を含めて{MAX_CATEGORY_DEPTH}段までです")
+    for name in path:
+        if validate_category_name(name) != name:
+            raise ValidationError("カテゴリ", "カテゴリ・枝の名前の前後に空白は付けられません")
+
+
 def validate_progress(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValidationError("進捗率", "進捗率は整数で入力してください")
@@ -90,7 +117,18 @@ class Task:
     history: list[ProgressEntry] = field(default_factory=list)
     memo: str = ""
     task_type: str = TYPE_WORK  # 種類
-    subcategory: str = ""  # サブカテゴリ（カテゴリの下の分類。カテゴリがあるときだけ）
+    color: str = ""  # タスクの色（#RRGGBB）。空ならカテゴリの色を使う
+    branches: list[str] = field(default_factory=list)  # 一番上のカテゴリ（category）の下の段（2〜4段目）
+
+    @property
+    def category_path(self) -> list[str]:
+        """カテゴリのパス（[製品, 分野, 工程, …]）。一番上が category。未分類は []。"""
+        return [self.category, *self.branches] if self.category else []
+
+    def set_category_path(self, path) -> None:
+        path = list(path)
+        self.category = path[0] if path else ""
+        self.branches = path[1:]
 
     @property
     def is_work(self) -> bool:
@@ -157,8 +195,12 @@ class Task:
             raise ValidationError("優先度", f"優先度が不正です: {self.priority}")
         if self.task_type not in TASK_TYPES:
             raise ValidationError("種類", f"種類が不正です: {self.task_type}")
-        if self.subcategory and not self.category:
-            raise ValidationError("サブカテゴリ", "サブカテゴリはカテゴリを選んでから指定してください")
+        if self.color and not _COLOR_RE.match(self.color):
+            raise ValidationError("色", "色は#RRGGBB形式で指定してください")
+        if self.branches and not self.category:
+            raise ValidationError("カテゴリ", "枝は、カテゴリを選んでから指定してください")
+        if self.category:
+            validate_category_path(self.category_path)
         validate_progress(self.progress)
 
     def to_dict(self) -> dict:
@@ -176,7 +218,10 @@ class Task:
             "進捗履歴": [e.to_dict() for e in self.history],
             "メモ": self.memo,
             "種類": self.task_type,
-            "サブカテゴリ": self.subcategory,
+            "色": self.color,
+            # 旧版（カテゴリ＋サブカテゴリの2段）でも読めるように、1・2段目は従来の項目にも書く
+            "サブカテゴリ": self.branches[0] if self.branches else "",
+            "カテゴリ階層": self.category_path,
         }
 
     @classmethod
@@ -195,8 +240,18 @@ class Task:
             history=[ProgressEntry.from_dict(e) for e in d.get("進捗履歴", [])],
             memo=d.get("メモ") or "",
             task_type=d.get("種類") or TYPE_WORK,  # 種類のない古いデータは業務タスク
-            subcategory=d.get("サブカテゴリ") or "",
+            color=(d.get("色") or "").upper(),
+            branches=_subfolders_from(d),
         )
+
+
+def _subfolders_from(d: dict) -> list[str]:
+    """tasks.json の1件から、2段目以降のカテゴリ。新しい「カテゴリ」があればそれ、なければ旧「サブカテゴリ」。"""
+    path = d.get("カテゴリ階層")
+    if isinstance(path, list) and path and path[0] == (d.get("カテゴリ") or ""):
+        return [str(x) for x in path[1:]]
+    sub = d.get("サブカテゴリ") or ""
+    return [sub] if sub and d.get("カテゴリ") else []
 
 
 # --- 作業バー ---------------------------------------------------------------
@@ -343,24 +398,68 @@ class WeeklyNote:
 
 
 @dataclass
+class Branch:
+    """一番上より下の段のカテゴリ。"""
+    name: str
+    children: list["Branch"] = field(default_factory=list)
+
+    def __post_init__(self):
+        self.children = [c if isinstance(c, Branch) else Branch(str(c)) for c in self.children]
+
+    def child(self, name: str) -> "Branch | None":
+        return next((c for c in self.children if c.name == name), None)
+
+    def to_dict(self) -> dict:
+        return {"名前": self.name, "枝": [c.to_dict() for c in self.children]}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Branch":
+        return cls(str(d["名前"]), [cls.from_dict(c) for c in d.get("枝") or []])
+
+
+@dataclass
 class Category:
-    """カテゴリ。subs はその下のサブカテゴリ名（色はカテゴリと同じ。1段だけ）。"""
+    """一番上のカテゴリ（製品）。色はこの単位に付く。children はその下のカテゴリ（最大3段）。
+
+    互換のため名前は Category のまま。children には文字列を渡してもよい（2段目のカテゴリになる）。
+    """
     name: str
     color: str
-    subs: list[str] = field(default_factory=list)
+    children: list[Branch] = field(default_factory=list)
+
+    def __post_init__(self):
+        self.children = [c if isinstance(c, Branch) else Branch(str(c)) for c in self.children]
+
+    @property
+    def subs(self) -> list[str]:
+        """2段目のカテゴリ名（旧版のサブカテゴリ）。"""
+        return [c.name for c in self.children]
+
+    def child(self, name: str) -> Branch | None:
+        return next((c for c in self.children if c.name == name), None)
 
     def validate(self) -> None:
         if not self.name or not self.name.strip():
             raise ValidationError("カテゴリ名", "カテゴリ名を入力してください")
+        validate_category_name(self.name)
         if not _COLOR_RE.match(self.color):
             raise ValidationError("色", "色は#RRGGBB形式で指定してください")
 
     def to_dict(self) -> dict:
-        return {"カテゴリ名": self.name, "色": self.color, "サブカテゴリ": list(self.subs)}
+        return {"カテゴリ名": self.name, "色": self.color,
+                "サブカテゴリ": self.subs,  # 旧版用（2段目の名前だけ）
+                "枝": [c.to_dict() for c in self.children]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Category":
-        return cls(name=d["カテゴリ名"], color=d["色"], subs=[str(x) for x in d.get("サブカテゴリ") or []])
+        if "枝" in d:
+            children = [Branch.from_dict(c) for c in d.get("枝") or []]
+            # 旧版でサブカテゴリだけ追加された場合も拾う
+            names = {c.name for c in children}
+            children += [Branch(str(x)) for x in d.get("サブカテゴリ") or [] if str(x) not in names]
+        else:
+            children = [Branch(str(x)) for x in d.get("サブカテゴリ") or []]
+        return cls(name=d["カテゴリ名"], color=d["色"], children=children)
 
 
 @dataclass
