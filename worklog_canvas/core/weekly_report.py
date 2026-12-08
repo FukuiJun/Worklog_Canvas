@@ -15,7 +15,7 @@ from typing import Iterable, Mapping
 from . import aggregate as ag
 from . import colors
 from . import timeutil as tu
-from .models import KIND_ONEOFF, STATUS_DONE, STATUS_IN_PROGRESS, Task, WeeklyNote, Worklog, folder_label
+from .models import KIND_ONEOFF, STATUS_DONE, STATUS_IN_PROGRESS, Task, WeeklyNote, Worklog, category_label
 
 EMPTY_MESSAGE = "対象週の記録がありません"
 LOCKED_MESSAGE = "ファイルを閉じてから再度実行してください"
@@ -149,8 +149,8 @@ def _auto_next_week(tasks: Iterable[Task]) -> str:
 
 
 def _folder_text(t: Task) -> str:
-    """週報に出すフォルダ（例: 製品A ＞ 回路 ＞ 評価）。フォルダなしは「（未分類）」。"""
-    return folder_label(t.folder_path) if t.folder_path else ag.UNCATEGORIZED_LABEL
+    """週報に出すカテゴリ（例: 製品A ＞ 回路 ＞ 評価）。カテゴリなしは「（未分類）」。"""
+    return category_label(t.category_path) if t.category_path else ag.UNCATEGORIZED_LABEL
 
 
 def build_report(tasks: list[Task], worklogs: list[Worklog], note: WeeklyNote | None, display_name: str,
@@ -285,7 +285,7 @@ def _text_width(text: str) -> float:
 def _line_count(text: str, col_width: float) -> int:
     usable = max(1.0, col_width - 1.0)
     return sum(max(1, -(-int(_text_width(line) + 0.999) // int(usable))) for line in (text or " ").split("\n"))
-TABLE_HEADER = ["フォルダ", "タスク名", "ステータス", "今週の時間(h)", "今週のサブ時間(h)", "累計時間(h)",
+TABLE_HEADER = ["カテゴリ", "タスク名", "ステータス", "今週の時間(h)", "今週のサブ時間(h)", "累計時間(h)",
                 "進捗率（週初→週末）", "完了予定日", "期限"]
 
 

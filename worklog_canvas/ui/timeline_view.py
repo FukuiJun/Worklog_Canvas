@@ -18,7 +18,7 @@ from ..core import applog
 from ..core import ics
 from ..core import timeline as tl
 from ..core import timeutil as tu
-from ..core.models import KIND_ONEOFF, KIND_TASK, SubItem, ValidationError, Worklog, folder_label
+from ..core.models import KIND_ONEOFF, KIND_TASK, SubItem, ValidationError, Worklog, category_label
 from ..core.overlap import OVERLAP_MESSAGE, OverlapError, find_overlaps
 from .entry_popup import EntryPopup
 from .month_view import MonthView
@@ -913,7 +913,7 @@ class TaskPanel(QListWidget):
             item = QListWidgetItem(color_icon(self.state.task_color(t), 14), t.name)
             item.setData(Qt.UserRole, t.id)
             due = f"　完了予定 {t.planned_end:%m/%d}" if t.planned_end else ""
-            item.setToolTip(f"{t.id}　{folder_label(t.folder_path) or '（フォルダなし）'}　{t.status}　{t.progress}%{due}\n"
+            item.setToolTip(f"{t.id}　{category_label(t.category_path) or '（カテゴリなし）'}　{t.status}　{t.progress}%{due}\n"
                             "タイムラインの空き時間へドラッグすると1時間の作業バーを作成、"
                             "作業バーの上へドラッグするとサブタスクに追加")
             self.addItem(item)

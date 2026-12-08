@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import aggregate as ag
-from ..core.models import folder_label
+from ..core.models import category_label
 from ..core import colors
 from ..core import timeutil as tu
 from .charts import DailyStackChart, Legend, ProgressMeter, TaskBarChart
@@ -112,10 +112,10 @@ class SummaryPage(QWidget):
         self.daily = DailyStackChart()
         self.task_chart = TaskBarChart()
         self.cat_table = QTableWidget(0, 3)
-        self.cat_table.setHorizontalHeaderLabels(["フォルダ（一番上）", "時間", "割合"])
+        self.cat_table.setHorizontalHeaderLabels(["カテゴリ", "時間", "割合"])
         self.progress_table = QTableWidget(0, 8)
         self.progress_table.setHorizontalHeaderLabels(
-            ["タスク", "フォルダ", "ステータス", "進捗率", "実績時間", "サブ時間", "完了予定日", "残り日数"])
+            ["タスク", "カテゴリ", "ステータス", "進捗率", "実績時間", "サブ時間", "完了予定日", "残り日数"])
         for t in (self.cat_table, self.progress_table):
             t.setEditTriggers(QAbstractItemView.NoEditTriggers)
             t.setSelectionMode(QAbstractItemView.NoSelection)
@@ -139,7 +139,7 @@ class SummaryPage(QWidget):
         self.task_heading = _heading("タスク別の合計時間")
         pl.addWidget(self.task_heading)
         pl.addWidget(self.task_chart)
-        pl.addWidget(_heading("フォルダ（一番上）別の合計時間と割合"))
+        pl.addWidget(_heading("カテゴリ別の合計時間と割合"))
         pl.addWidget(self.cat_table)
 
         content = QWidget()
@@ -298,7 +298,7 @@ class SummaryPage(QWidget):
             task = row.task
             t.setItem(r, 0, QTableWidgetItem(task.name))
             cat = QTableWidgetItem(color_icon(self.state.task_color(task)),
-                                   folder_label(task.folder_path) or ag.UNCATEGORIZED_LABEL)
+                                   category_label(task.category_path) or ag.UNCATEGORIZED_LABEL)
             t.setItem(r, 1, cat)
             t.setItem(r, 2, QTableWidgetItem(task.status))
             t.setCellWidget(r, 3, ProgressMeter(task.progress, self.state.task_color(task)))

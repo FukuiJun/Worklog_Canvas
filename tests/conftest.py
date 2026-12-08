@@ -27,7 +27,7 @@ def sample_folder(tmp_path) -> DataFolder:
 
 @pytest.fixture(autouse=True)
 def _no_blocking_dialogs(monkeypatch, request):
-    """テスト中に想定外のメッセージボックスが開いて止まらないようにする。
+    """テスト中に想定外のメッセージボックス（文字入力・色選択を含む）が開いて止まらないようにする。
 
     画面のないテストでは、閉じる人がいないので開いたまま待ち続けてしまう（CIが時間切れになる）。
     代わりに既定の答えを返して記録し、テストを失敗にする。メッセージを確かめるテストは、
@@ -50,6 +50,19 @@ def _no_blocking_dialogs(monkeypatch, request):
     monkeypatch.setattr(QMessageBox, "critical", fake("critical", QMessageBox.Ok))
     monkeypatch.setattr(QMessageBox, "information", fake("information", QMessageBox.Ok))
     monkeypatch.setattr(QMessageBox, "question", fake("question", QMessageBox.No))
+    # 文字の入力・色の選択の小さな画面も、想定外に開くと止まってしまうので同じように扱う
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QColorDialog, QInputDialog
+
+    def fake_text(*args, **kwargs):
+        shown.append(f"getText: {args[1] if len(args) > 1 else ''}")
+        return "", False
+
+    def fake_color(*args, **kwargs):
+        shown.append("getColor")
+        return QColor()
+    monkeypatch.setattr(QInputDialog, "getText", fake_text)
+    monkeypatch.setattr(QColorDialog, "getColor", fake_color)
     yield
     if shown:
         pytest.fail("想定外のメッセージボックスが表示されました: " + " / ".join(shown))

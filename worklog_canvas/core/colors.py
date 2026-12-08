@@ -25,6 +25,9 @@ def next_category_color(used: set[str]) -> str:
 
 
 def task_color(task: Task | None, category_colors: Mapping[str, str]) -> str:
+    """タスクの色。タスクに色を選んであればそれ、なければカテゴリの色（カテゴリなしは茶色）。"""
+    if task is not None and task.color:
+        return task.color
     if task is None or not task.category:
         return UNCATEGORIZED_COLOR
     return category_colors.get(task.category, UNCATEGORIZED_COLOR)

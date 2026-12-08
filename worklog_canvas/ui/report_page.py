@@ -88,7 +88,7 @@ def report_html(rep: wr.WeeklyReport) -> str:
         out.append(f"<tr><td>{d.date:%m/%d}({wr.WEEKDAYS[d.date.weekday()]})</td><td align='right'>{h(d.working)}</td>"
                    + "".join(f"<td align='right'>{h(d.by_category.get(c, 0))}</td>" for c in rep.categories)
                    + "</tr>")
-    out.append("</table><p style='color:#666'>（Excelでは、この表のフォルダ（一番上）別の積み上げ棒グラフも出力します）</p>")
+    out.append("</table><p style='color:#666'>（Excelでは、この表のカテゴリ別の積み上げ棒グラフも出力します）</p>")
     note = "（入力がないため、未完了タスクを完了予定日の近い順に表示）<br>" if rep.next_week_auto else ""
     out.append(f"<h3>来週の予定</h3><p>{note}{e(rep.next_week or '（なし）').replace(chr(10), '<br>')}</p>")
     out.append(f"<h3>所感・課題</h3><p>{e(rep.reflection or '（なし）').replace(chr(10), '<br>')}</p>")

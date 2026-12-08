@@ -1,4 +1,4 @@
-"""タスクの追加・編集ダイアログ（F-01）と、フォルダの追加。"""
+"""タスクの追加・編集ダイアログ（F-01）と、カテゴリの追加。"""
 from __future__ import annotations
 
 import copy
@@ -8,43 +8,43 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from ..core.colors import UNCATEGORIZED_COLOR, next_category_color
 from ..core.models import (
-    KIND_TASK, MAX_FOLDER_DEPTH, PRIORITIES, STATUS_DONE, STATUSES, TASK_NAME_MAX, TASK_TYPES, TYPE_DAILY,
-    TYPE_RECURRING, TYPE_WORK, Task, ValidationError,
+    KIND_TASK, MAX_CATEGORY_DEPTH, PRIORITIES, STATUS_DONE, STATUSES, TASK_NAME_MAX, TASK_TYPES, TYPE_DAILY,
+    TYPE_RECURRING, TYPE_WORK, Task, ValidationError, category_label,
 )
 from .state import AppState
 from .widgets import (
-    FolderCombo, OptionalDateEdit, ProgressBarInput, RadioChoice, color_icon, error_label, iter_folders, row_label,
+    CategoryPicker, OptionalDateEdit, ProgressBarInput, RadioChoice, color_icon, error_label, iter_categories, row_label,
     show_error,
 )
 from .worklog_dialog import confirm_done
 
 
-class FolderDialog(QDialog):
-    """フォルダの追加。「追加する場所」（一番上＝製品、またはあるフォルダの下）と名前、一番上のときだけ色。"""
+class BranchDialog(QDialog):
+    """カテゴリまたは枝の追加。「追加する場所」（一番上＝新しいカテゴリ、またはあるカテゴリ・枝の下）と名前、カテゴリのときだけ色。"""
 
-    TOP = "（一番上：製品など）"
+    TOP = "（新しいカテゴリ）"
 
     def __init__(self, state: AppState, parent_path=(), parent=None):
         super().__init__(parent)
-        self.setWindowTitle("フォルダの追加")
+        self.setWindowTitle("カテゴリの追加" if not parent_path else "枝の追加")
         self.state = state
         self.created_path: tuple | None = None
         self.place = QComboBox()
         self.place.addItem(self.TOP, ())
-        for path, depth in iter_folders(state.folder_tree):
-            if len(path) < MAX_FOLDER_DEPTH:  # 4段目の下には作れない
+        for path, depth in iter_categories(state.category_tree):
+            if len(path) < MAX_CATEGORY_DEPTH:  # 4段目の下には作れない
                 label = path[0] if depth == 0 else "　" * depth + "└ " + path[-1]
                 icon = color_icon(state.category_colors.get(path[0], UNCATEGORIZED_COLOR))
                 self.place.addItem(icon, label, path)
         idx = next((k for k in range(self.place.count()) if self.place.itemData(k) == tuple(parent_path)), 0)
         self.place.setCurrentIndex(idx)
         self.name = QLineEdit()
-        self.name.setPlaceholderText("例: 製品A／回路／評価")
+        self.name.setPlaceholderText("例: 次世代基板（カテゴリ）／回路・評価（枝）")
         self.color = next_category_color(set(state.category_colors.values()))
         self.color_btn = QPushButton()
         self.color_btn.clicked.connect(self._pick)
@@ -53,10 +53,10 @@ class FolderDialog(QDialog):
         form = QFormLayout()
         self.form = form
         form.addRow("追加する場所", self.place)
-        form.addRow("フォルダ名", self.name)
+        form.addRow("名前", self.name)
         form.addRow("色", self.color_btn)
-        hint = QLabel(f"フォルダは{MAX_FOLDER_DEPTH}段まで（例: 製品 → 分野 → 工程）。色は一番上のフォルダに付きます。"
-                      "細かい作業の内容はタスク名にしてください。")
+        hint = QLabel(f"カテゴリから枝分かれさせて、{MAX_CATEGORY_DEPTH}段まで分けられます（例: 製品 → 分野 → 工程）。"
+                      "色はカテゴリに付きます。細かい作業の内容はタスク名にしてください。")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #5B6B7B;")
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -88,7 +88,7 @@ class FolderDialog(QDialog):
         parent_path = tuple(self.place.currentData() or ())
         path = (*parent_path, self.name.text().strip())
         try:
-            self.state.folder.add_folder(list(path), self.color if not parent_path else None)
+            self.state.folder.add_category_path(list(path), self.color if not parent_path else None)
         except ValidationError as e:
             show_error(self.err, str(e))
             return
@@ -130,18 +130,43 @@ class TaskDialog(QDialog):
         nl.addWidget(self.name)
         nl.addWidget(self.name_err)
 
-        # フォルダ（製品 → 分野 → 工程 …の入れ子）
-        self.folder_combo = FolderCombo(state, "pick")
-        self.folder_combo.set_path(base.folder_path)
-        folder_box = QWidget()
-        fl = QHBoxLayout(folder_box)
-        fl.setContentsMargins(0, 0, 0, 0)
-        fl.addWidget(self.folder_combo, 1)
-        self.btn_folder = QPushButton("新しく追加…")
-        self.btn_folder.setToolTip("選んでいるフォルダの下（または一番上）に新しいフォルダを追加")
-        self.btn_folder.setMinimumWidth(150)
-        self.btn_folder.clicked.connect(self._new_folder)
-        fl.addWidget(self.btn_folder)
+        # カテゴリ（選ぶと、その下の枝のプルダウンが横に出る）
+        self.category_picker = CategoryPicker(state)
+        self.category_picker.set_path(base.category_path)
+        cat_box = QWidget()
+        cl = QVBoxLayout(cat_box)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(4)
+        cl.addWidget(self.category_picker)
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 0, 0, 0)
+        self.btn_new_category = QPushButton("新しいカテゴリ…")
+        self.btn_new_category.setToolTip("一番上のカテゴリ（製品など）を追加")
+        self.btn_new_category.clicked.connect(self._new_category)
+        self.btn_branch = QPushButton("＋枝を追加…")
+        self.btn_branch.clicked.connect(self._new_branch)
+        btn_row.addWidget(self.btn_new_category)
+        btn_row.addWidget(self.btn_branch)
+        btn_row.addStretch()
+        cl.addLayout(btn_row)
+        self.category_picker.changed.connect(self._sync_branch_button)
+        self._sync_branch_button()
+
+        # 色（タスクごとに選べる。選ばなければカテゴリの色。両方あればタスクの色が優先）
+        self.task_color = base.color
+        color_box = QWidget()
+        col = QHBoxLayout(color_box)
+        col.setContentsMargins(0, 0, 0, 0)
+        self.color_btn = QPushButton()
+        self.color_btn.setToolTip("このタスクの色を選ぶ（作業バー・全体予定などの色になります）")
+        self.color_btn.clicked.connect(self._pick_task_color)
+        self.color_clear = QPushButton("カテゴリの色に戻す")
+        self.color_clear.clicked.connect(self._clear_task_color)
+        col.addWidget(self.color_btn)
+        col.addWidget(self.color_clear)
+        col.addStretch()
+        self.category_picker.changed.connect(self._show_task_color)
+        self._show_task_color()
 
         self.status = RadioChoice(STATUSES)
         self.status.setCurrentText(base.status)
@@ -182,7 +207,8 @@ class TaskDialog(QDialog):
         self.form = form
         form.addRow("種類", type_box)
         form.addRow("タスク名 *", name_box)
-        form.addRow("フォルダ", folder_box)
+        form.addRow("カテゴリ", cat_box)
+        form.addRow("色", color_box)
         form.addRow(row_label("ステータス"), self.status)
         form.addRow(row_label("優先度"), self.priority)
         # 日付4項目は2行にまとめる（開始日・完了予定日 / 期限・完了日）
@@ -203,7 +229,7 @@ class TaskDialog(QDialog):
         lay.addWidget(buttons)
         self.status.currentTextChanged.connect(self._status_changed)
         self.task_type.currentIndexChanged.connect(self._type_changed)
-        self.setMinimumWidth(640)
+        self.setMinimumWidth(680)
         self.saved: Task | None = None
         self._type_changed()
 
@@ -241,12 +267,58 @@ class TaskDialog(QDialog):
         }[kind])
         self.adjustSize()
 
-    def _new_folder(self) -> None:
-        cur = tuple(self.folder_combo.path() or ())
-        parent = cur if len(cur) < MAX_FOLDER_DEPTH else cur[:-1]
-        dlg = FolderDialog(self.state, parent, self)
+    def _category_color(self) -> str:
+        path = self.category_picker.path()
+        return self.state.category_colors.get(path[0], UNCATEGORIZED_COLOR) if path else UNCATEGORIZED_COLOR
+
+    def _show_task_color(self) -> None:
+        if self.task_color:
+            self.color_btn.setIcon(color_icon(self.task_color, 16))
+            self.color_btn.setText(f"タスクの色 {self.task_color}")
+        else:
+            self.color_btn.setIcon(color_icon(self._category_color(), 16))
+            self.color_btn.setText("カテゴリの色（色を選ぶ…）")
+        self.color_clear.setVisible(bool(self.task_color))
+
+    def _pick_task_color(self) -> None:
+        c = QColorDialog.getColor(QColor(self.task_color or self._category_color()), self, "タスクの色を選ぶ")
+        if c.isValid():
+            self.task_color = c.name().upper()
+            self._show_task_color()
+
+    def _clear_task_color(self) -> None:
+        self.task_color = ""
+        self._show_task_color()
+
+    def _sync_branch_button(self) -> None:
+        path = self.category_picker.path()
+        ok = bool(path) and len(path) < MAX_CATEGORY_DEPTH
+        self.btn_branch.setEnabled(ok)
+        self.btn_branch.setToolTip(
+            f"「{category_label(path)}」の下に枝を追加" if ok else
+            ("先にカテゴリを選んでください" if not path else f"枝はカテゴリを含めて{MAX_CATEGORY_DEPTH}段までです"))
+
+    def _new_category(self) -> None:
+        dlg = BranchDialog(self.state, (), self)
         if dlg.exec() and dlg.created_path:
-            self.folder_combo.fill(dlg.created_path)
+            self.category_picker.set_path(dlg.created_path)
+
+    def _new_branch(self) -> None:
+        """いま選んでいる一番下の段の下に枝を追加して選ぶ。"""
+        path = self.category_picker.path()
+        if not path or len(path) >= MAX_CATEGORY_DEPTH:
+            return
+        name, ok = QInputDialog.getText(self, "枝の追加", f"「{category_label(path)}」の下に追加する枝の名前")
+        if not ok or not name.strip():
+            return
+        try:
+            self.state.folder.add_category_path([*path, name.strip()])
+        except (ValidationError, KeyError, OSError) as e:
+            msg = "カテゴリが見つかりません（他の人が削除した可能性があります）" if isinstance(e, KeyError) else str(e)
+            QMessageBox.warning(self, "枝の追加", f"追加できませんでした: {msg}")
+            return
+        self.state.reload_categories()
+        self.category_picker.set_path((*path, name.strip()))
 
     def _status_changed(self, status: str) -> None:
         """完了にしたら完了日に今日を自動入力、完了以外に戻したら空にする。"""
@@ -260,8 +332,8 @@ class TaskDialog(QDialog):
         return replace(
             base,
             name=self.name.text().strip(),
-            category=(self.folder_combo.path() or ("",))[0],
-            subfolders=list((self.folder_combo.path() or ())[1:]),
+            category=(self.category_picker.path() or ("",))[0],
+            branches=list((self.category_picker.path() or ())[1:]),
             status=self.status.currentText(),
             priority=self.priority.currentText(),
             start_date=self.start_date.date(),
@@ -270,6 +342,7 @@ class TaskDialog(QDialog):
             done_date=self.done_date.date(),
             memo=self.memo.toPlainText(),
             task_type=self.current_type(),
+            color=self.task_color,
         )
 
     def _save(self) -> None:

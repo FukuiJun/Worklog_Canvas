@@ -1,6 +1,6 @@
 """全体予定（F-11）: 全メンバーの業務タスクを集めて、ガントチャート用にまとめる。
 
-- フォルダ（製品 → 分野 → 工程 …、最大4段）ごとに入れ子で束ねる（フォルダなしは「（未分類）」）。
+- カテゴリ（製品 → 分野 → 工程 …、最大4段）ごとに入れ子で束ねる（カテゴリなしは「（未分類）」）。
 - 棒の期間: 開始日〜完了予定日。開始日がなければ完了予定日（なければ期限）の1日分、
   完了予定日がなければ期限まで。日付が1つもないタスクは「日付未設定」にまとめる。
 - 対象は業務タスクだけ（日常・定期タスクは進捗を追わないので出さない）。
@@ -52,12 +52,12 @@ class PlanTask:
 
 @dataclass
 class PlanGroup:
-    """フォルダ（入れ子）。"""
+    """カテゴリ（入れ子）。"""
     key: str  # 折りたたみの状態を覚えるための名前（例: 「製品A」「製品A/回路」）
     name: str
     category: str  # 色を決めるカテゴリ名（未分類は ""）
     tasks: list[PlanTask] = field(default_factory=list)  # 直下のタスク
-    children: list["PlanGroup"] = field(default_factory=list)  # 下の段のフォルダ
+    children: list["PlanGroup"] = field(default_factory=list)  # 下の段のカテゴリ
 
     def all_tasks(self) -> list[PlanTask]:
         out = list(self.tasks)
@@ -125,21 +125,21 @@ def _sort_key(pt: PlanTask):
     return s[0], s[1], pt.member, pt.task.id
 
 
-def in_folder(task: Task, folder) -> bool:
-    """task が folder（パス）の中にあるか。folder が [「（未分類）」] ならフォルダなしのタスク。"""
-    if not folder:
+def in_category(task: Task, path) -> bool:
+    """task がカテゴリ path（枝を含むパス）の中にあるか。path が [「（未分類）」] ならカテゴリなしのタスク。"""
+    if not path:
         return True
-    folder = list(folder)
-    if folder == [UNCATEGORIZED]:
+    path = list(path)
+    if path == [UNCATEGORIZED]:
         return not task.category
-    return task.folder_path[:len(folder)] == folder
+    return task.category_path[:len(path)] == path
 
 
 def build_plan(members: Iterable, today: _dt.date, me: str | None = None, member: str | None = None,
-               folder=None, mode: str = MODE_OPEN) -> tuple[list[PlanGroup], list[PlanTask]]:
-    """members（team.Member の並び）から、フォルダ（入れ子）→タスクの並びを作る。
+               category=None, mode: str = MODE_OPEN) -> tuple[list[PlanGroup], list[PlanTask]]:
+    """members（team.Member の並び）から、カテゴリ（入れ子）→タスクの並びを作る。
 
-    member はユーザー名、folder はフォルダのパス（その下すべてを含む。[「（未分類）」] も可）で絞り込む。
+    member はユーザー名、category はカテゴリのパス（枝を含む。その下すべてを含む。[「（未分類）」] も可）で絞り込む。
     戻り値: (日付のあるタスクのグループ, 日付未設定のタスク)
     """
     tasks: list[PlanTask] = []
@@ -149,7 +149,7 @@ def build_plan(members: Iterable, today: _dt.date, me: str | None = None, member
         if member and m.username != member:
             continue
         for t in m.repo.tasks:
-            if not t.is_work or not in_folder(t, folder):
+            if not t.is_work or not in_category(t, category):
                 continue
             pt = PlanTask(m.username, m.display_name, t, bar_span(t), flags(t, today), m.username == me)
             if _match_mode(pt, mode):
@@ -157,7 +157,7 @@ def build_plan(members: Iterable, today: _dt.date, me: str | None = None, member
     undated = sorted((t for t in tasks if t.span is None), key=_sort_key)
     roots: dict[str, PlanGroup] = {}
     for pt in sorted((t for t in tasks if t.span is not None), key=_sort_key):
-        path = pt.task.folder_path or [UNCATEGORIZED]
+        path = pt.task.category_path or [UNCATEGORIZED]
         g = roots.get(path[0])
         if g is None:
             g = roots[path[0]] = PlanGroup(path[0], path[0], pt.task.category)

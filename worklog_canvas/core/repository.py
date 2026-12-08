@@ -25,15 +25,15 @@ from .models import (
     KIND_TASK,
     ONEOFF_TITLE_MAX,
     Category,
-    FolderNode,
+    Branch,
     Profile,
     Task,
     ValidationError,
     WeeklyNote,
     Worklog,
-    folder_label,
-    validate_folder_name,
-    validate_folder_path,
+    category_label,
+    validate_category_name,
+    validate_category_path,
 )
 from .colors import next_category_color
 
@@ -54,10 +54,10 @@ class ReadOnlyError(PermissionError):
 
 
 class CategoryInUseError(ValueError):
-    """自分のデータにそのフォルダ（以下）を使うタスクがあるため、削除・名称変更できない。"""
+    """自分のデータにそのカテゴリ（以下）を使うタスクがあるため、削除・名称変更できない。"""
 
     def __init__(self, name: str, count: int):
-        super().__init__(f"フォルダ「{name}」は {count} 件のタスクで使われているため、変更できません")
+        super().__init__(f"カテゴリ「{name}」は {count} 件のタスクで使われているため、変更できません")
         self.count = count
 
 
@@ -128,6 +128,16 @@ class DataFolder:
         storage.atomic_write_json(
             self.categories_path, {"version": SCHEMA_VERSION, "categories": [c.to_dict() for c in cats]})
 
+    def set_category_color(self, name: str, color: str) -> None:
+        """カテゴリの色を変える（使っているタスクがあっても変えられる。全員の画面の色が変わる）。"""
+        current = self.load_categories()
+        target = next((c for c in current if c.name == name), None)
+        if target is None:
+            raise KeyError(name)
+        target.color = color.upper()
+        target.validate()
+        self._write_categories(current)
+
     def rename_category(self, old: str, new: str, own_tasks: Iterable[Task]) -> None:
         """カテゴリ名を変える。自分のデータにそのカテゴリを使うタスクが0件のときだけ可能（仕様 5.2）。"""
         used = sum(1 for t in own_tasks if t.category == old)
@@ -138,7 +148,7 @@ class DataFolder:
         if target is None:
             raise KeyError(old)
         if new != old and any(c.name == new for c in current):
-            raise ValidationError("フォルダ名", f"フォルダ「{new}」は既にあります")
+            raise ValidationError("カテゴリ名", f"カテゴリ「{new}」は既にあります")
         renamed = Category(new.strip(), target.color, target.children)
         renamed.validate()
         self._write_categories([renamed if c.name == old else c for c in current])
@@ -153,13 +163,13 @@ class DataFolder:
             raise KeyError(name)
         self._write_categories([c for c in current if c.name != name])
 
-    # --- フォルダ（入れ子の分類。一番上は Category、その下は FolderNode。全員共通） ---
-    def folder_tree(self) -> list[Category]:
+    # --- カテゴリ（入れ子の分類。一番上は Category、その下は Branch。全員共通） ---
+    def category_tree(self) -> list[Category]:
         return self.load_categories()
 
     @staticmethod
-    def _node(cats: list[Category], path) -> "Category | FolderNode | None":
-        """path のフォルダ（なければ None）。"""
+    def _node(cats: list[Category], path) -> "Category | Branch | None":
+        """path のカテゴリ（なければ None）。"""
         if not path:
             return None
         node = next((c for c in cats if c.name == path[0]), None)
@@ -172,68 +182,68 @@ class DataFolder:
     @staticmethod
     def _used(own_tasks: Iterable[Task], path) -> int:
         n = len(path)
-        return sum(1 for t in own_tasks if t.folder_path[:n] == list(path))
+        return sum(1 for t in own_tasks if t.category_path[:n] == list(path))
 
-    def add_folder(self, path, color: str | None = None) -> bool:
-        """フォルダを追加する。path の最後が新しいフォルダの名前、それより前が親。
+    def add_category_path(self, path, color: str | None = None) -> bool:
+        """カテゴリを追加する。path の最後が新しいカテゴリの名前、それより前が親。
 
         一番上（製品）のときだけ色を使う（省略すると未使用の色）。同じ名前が既にあれば何もしないで False。
         """
-        path = [validate_folder_name(x) for x in path]
-        validate_folder_path(path)
+        path = [validate_category_name(x) for x in path]
+        validate_category_path(path)
         if len(path) == 1:
             colors = {c.color for c in self.load_categories()}
             return self.add_category(Category(path[0], color or next_category_color(colors)))
         current = self.load_categories()
         parent = self._node(current, path[:-1])
         if parent is None:
-            raise KeyError(folder_label(path[:-1]))
+            raise KeyError(category_label(path[:-1]))
         if parent.child(path[-1]) is not None:
             return False
-        parent.children.append(FolderNode(path[-1]))
+        parent.children.append(Branch(path[-1]))
         self._write_categories(current)
         return True
 
-    def ensure_folder(self, path, color: str | None = None) -> list[str]:
-        """path の各段がなければ追加する（CSV取り込み用）。追加したフォルダの表示名を返す。"""
+    def ensure_category_path(self, path, color: str | None = None) -> list[str]:
+        """path の各段がなければ追加する（CSV取り込み用）。追加したカテゴリの表示名を返す。"""
         added = []
         for k in range(1, len(path) + 1):
             if self._node(self.load_categories(), path[:k]) is None:
-                self.add_folder(path[:k], color if k == 1 else None)
-                added.append(folder_label(path[:k]))
+                self.add_category_path(path[:k], color if k == 1 else None)
+                added.append(category_label(path[:k]))
         return added
 
-    def rename_folder(self, path, new: str, own_tasks: Iterable[Task]) -> None:
-        """フォルダ名を変える。自分のデータで、そのフォルダ以下を使うタスクが0件のときだけ。"""
+    def rename_category_path(self, path, new: str, own_tasks: Iterable[Task]) -> None:
+        """カテゴリ名を変える。自分のデータで、そのカテゴリ以下を使うタスクが0件のときだけ。"""
         path = list(path)
         if len(path) == 1:
             return self.rename_category(path[0], new, own_tasks)
         used = self._used(own_tasks, path)
         if used:
-            raise CategoryInUseError(folder_label(path), used)
-        new = validate_folder_name(new)
+            raise CategoryInUseError(category_label(path), used)
+        new = validate_category_name(new)
         current = self.load_categories()
         parent = self._node(current, path[:-1])
         node = parent.child(path[-1]) if parent is not None else None
         if node is None:
-            raise KeyError(folder_label(path))
+            raise KeyError(category_label(path))
         if new != node.name and parent.child(new) is not None:
-            raise ValidationError("フォルダ名", f"フォルダ「{new}」は既にあります")
+            raise ValidationError("カテゴリ名", f"カテゴリ「{new}」は既にあります")
         node.name = new
         self._write_categories(current)
 
-    def delete_folder(self, path, own_tasks: Iterable[Task]) -> None:
-        """フォルダを（下のフォルダごと）削除する。自分のデータで、そのフォルダ以下を使うタスクが0件のときだけ。"""
+    def delete_category_path(self, path, own_tasks: Iterable[Task]) -> None:
+        """カテゴリを（下のカテゴリごと）削除する。自分のデータで、そのカテゴリ以下を使うタスクが0件のときだけ。"""
         path = list(path)
         if len(path) == 1:
             return self.delete_category(path[0], own_tasks)
         used = self._used(own_tasks, path)
         if used:
-            raise CategoryInUseError(folder_label(path), used)
+            raise CategoryInUseError(category_label(path), used)
         current = self.load_categories()
         parent = self._node(current, path[:-1])
         if parent is None or parent.child(path[-1]) is None:
-            raise KeyError(folder_label(path))
+            raise KeyError(category_label(path))
         parent.children = [c for c in parent.children if c.name != path[-1]]
         self._write_categories(current)
 

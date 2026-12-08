@@ -1,4 +1,4 @@
-"""全体予定（F-11）: 全メンバーの業務タスクを、フォルダ（製品 → 分野 → 工程 …）ごとに
+"""全体予定（F-11）: 全メンバーの業務タスクを、カテゴリ（製品 → 分野 → 工程 …）ごとに
 ガントチャートで表示する（読み取り専用。自分のタスクだけダブルクリックで編集できる）。
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from ..core.colors import UNCATEGORIZED_COLOR
 from ..core.models import KIND_TASK, STATUS_DONE
 from . import theme
 from .state import AppState
-from .widgets import FolderCombo
+from .widgets import CategoryFilterCombo
 
 LABEL_W = 380  # 左の見出し列（名前・担当・進捗率）
 NAME_W = 230
@@ -75,7 +75,7 @@ class GanttHeader(QWidget):
         g = self.view.geometry_for(self.width() - self.view.scrollbar_w())
         fm = QFontMetrics(self.font())
         p.setPen(QColor(theme.TEXT_MUTED))
-        p.drawText(QRectF(12, 0, NAME_W, HEADER_H), Qt.AlignVCenter | Qt.AlignLeft, "フォルダ・タスク")
+        p.drawText(QRectF(12, 0, NAME_W, HEADER_H), Qt.AlignVCenter | Qt.AlignLeft, "カテゴリ・タスク")
         p.drawText(QRectF(NAME_W, 0, MEMBER_W, HEADER_H), Qt.AlignVCenter | Qt.AlignLeft, "担当")
         p.drawText(QRectF(NAME_W + MEMBER_W, 0, LABEL_W - NAME_W - MEMBER_W - 8, HEADER_H),
                    Qt.AlignVCenter | Qt.AlignRight, "進捗")
@@ -283,7 +283,7 @@ class GanttView(QWidget):
         # タスクの行
         pt = row.item
         t = pt.task
-        color = self.color_of(t.category)
+        color = QColor(self.state.task_color(t))  # タスクの色（なければカテゴリの色）
         done = t.status == STATUS_DONE
         p.setPen(QColor(theme.TEXT_MUTED if done else theme.TEXT))
         name_w = NAME_W - indent - 6
@@ -441,7 +441,7 @@ class PlanTab(QWidget):
             b.setMinimumWidth(40)
             grp.addButton(b)
         self.f_member = QComboBox()
-        self.f_project = FolderCombo(state, "filter")  # 選んだフォルダの下すべて
+        self.f_project = CategoryFilterCombo(state, "filter")  # 選んだカテゴリの下すべて
         self.f_project.setMinimumWidth(160)
         self.f_mode = QComboBox()
         self.f_mode.addItems(plan.MODES)
@@ -455,7 +455,7 @@ class PlanTab(QWidget):
         bar.addWidget(self.btn_day)
         bar.addWidget(self.btn_week)
         bar.addSpacing(16)
-        for text, w in (("担当", self.f_member), ("フォルダ", self.f_project), ("表示", self.f_mode)):
+        for text, w in (("担当", self.f_member), ("カテゴリ", self.f_project), ("表示", self.f_mode)):
             bar.addWidget(QLabel(text))
             bar.addWidget(w)
         bar.addStretch()
@@ -546,7 +546,7 @@ class PlanTab(QWidget):
     def refresh(self) -> None:
         groups, undated = plan.build_plan(
             self.members, self.state.today(), me=self.state.own_repo.username,
-            member=self.f_member.currentData(), folder=self.f_project.currentData(),
+            member=self.f_member.currentData(), category=self.f_project.currentData(),
             mode=self.f_mode.currentText())
         actual: dict[str, int] = {}
         for m in self.members:

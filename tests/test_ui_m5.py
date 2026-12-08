@@ -188,7 +188,7 @@ def test_settings_category_in_use_cannot_be_deleted(win, monkeypatch):
         if dlg.cat_list.topLevelItem(i).data(0, Qt.UserRole) == ("治具",):
             dlg.cat_list.setCurrentItem(dlg.cat_list.topLevelItem(i))
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
-    dlg._delete_folder()
+    dlg._delete_category()
     assert "使われているため" in dlg.cat_err.text()
     assert "治具" in win.state.folder.category_colors()
 
