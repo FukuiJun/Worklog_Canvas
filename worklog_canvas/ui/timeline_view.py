@@ -488,7 +488,7 @@ class TimelineCanvas(QWidget):
         self.update()
         popup = EntryPopup(self.state.repo.tasks, self.state.task_color, s, e, self)
         popup.move(self._popup_pos(global_pos, popup.sizeHint()))
-        if popup.exec() and popup.result_value:
+        if popup.run() and popup.result_value:
             r = popup.result_value
             w = Worklog("", date, s, e, kind=r.kind, task_id=r.task_id, title=r.title)
             if self._run(self.state.editor.add, w, "作成"):

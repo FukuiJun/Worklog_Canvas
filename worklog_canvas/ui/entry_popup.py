@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QEventLoop, QObject, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
 
 from ..core import timeline as tl
@@ -86,6 +86,19 @@ class EntryPopup(QDialog):
         self.edit.setFocus()
 
     # --- 開く・閉じる ---
+    def run(self) -> bool:
+        """開いて、決まるか取り消すまで待つ。決まったら True。
+
+        exec() だとアプリ全体がモーダルになり、Windows ではメイン画面のクリックがアプリに届かない
+        （＝外をクリックしても閉じられない）。そのためモーダルにせず、表示して閉じるまで待つ。
+        """
+        loop = QEventLoop()
+        self.finished.connect(loop.quit)
+        self.setWindowModality(Qt.NonModal)
+        self.show()
+        loop.exec()
+        return self.result() == QDialog.Accepted
+
     def showEvent(self, ev):
         super().showEvent(ev)
         QApplication.instance().installEventFilter(self._closer)

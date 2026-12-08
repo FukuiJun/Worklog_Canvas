@@ -279,9 +279,12 @@ def test_popup_is_not_qt_popup_and_accepts_japanese_input(win):
 
 
 def test_popup_closes_on_outside_click(win):
+    """関係のない場所をクリックしたら取り消す（Esc を押さなくてよい）。"""
     c = win.timeline.canvas
 
     def act(p):
+        # モーダルにしない（モーダルだと Windows ではメイン画面のクリックがアプリに届かず、閉じられない）
+        assert QApplication.activeModalWidget() is None and p.windowModality() == Qt.NonModal
         outside = p.frameGeometry().bottomRight() + QPoint(40, 40)
         local = c.mapFromGlobal(outside)
         ev = QMouseEvent(QEvent.MouseButtonPress, QPointF(local), QPointF(outside), Qt.LeftButton, Qt.LeftButton,
