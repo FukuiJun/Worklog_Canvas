@@ -1,4 +1,4 @@
-"""全体予定（F-11）: 全メンバーの業務タスクを、プロジェクト（カテゴリ）→工程（サブカテゴリ）ごとに
+"""全体予定（F-11）: 全メンバーの業務タスクを、フォルダ（製品 → 分野 → 工程 …）ごとに
 ガントチャートで表示する（読み取り専用。自分のタスクだけダブルクリックで編集できる）。
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from ..core.colors import UNCATEGORIZED_COLOR
 from ..core.models import KIND_TASK, STATUS_DONE
 from . import theme
 from .state import AppState
-from .widgets import color_icon
+from .widgets import FolderCombo
 
 LABEL_W = 380  # 左の見出し列（名前・担当・進捗率）
 NAME_W = 230
@@ -75,7 +75,7 @@ class GanttHeader(QWidget):
         g = self.view.geometry_for(self.width() - self.view.scrollbar_w())
         fm = QFontMetrics(self.font())
         p.setPen(QColor(theme.TEXT_MUTED))
-        p.drawText(QRectF(12, 0, NAME_W, HEADER_H), Qt.AlignVCenter | Qt.AlignLeft, "プロジェクト・工程・タスク")
+        p.drawText(QRectF(12, 0, NAME_W, HEADER_H), Qt.AlignVCenter | Qt.AlignLeft, "フォルダ・タスク")
         p.drawText(QRectF(NAME_W, 0, MEMBER_W, HEADER_H), Qt.AlignVCenter | Qt.AlignLeft, "担当")
         p.drawText(QRectF(NAME_W + MEMBER_W, 0, LABEL_W - NAME_W - MEMBER_W - 8, HEADER_H),
                    Qt.AlignVCenter | Qt.AlignRight, "進捗")
@@ -148,15 +148,17 @@ class GanttView(QWidget):
 
     def _rebuild_rows(self) -> None:
         rows: list[Row] = []
-        for g in self.groups:
-            rows.append(Row("group", 0, group=g))
+
+        def add(g: plan.PlanGroup, depth: int) -> None:
+            rows.append(Row("group" if depth == 0 else "sub", depth, group=g))
             if g.key in self.collapsed:
-                continue
+                return
             for c in g.children:
-                rows.append(Row("sub", 1, group=c))
-                if c.key not in self.collapsed:
-                    rows += [Row("task", 2, item=t) for t in c.tasks]
-            rows += [Row("task", 1, item=t) for t in g.tasks]
+                add(c, depth + 1)
+            rows.extend(Row("task", depth + 1, item=t) for t in g.tasks)
+
+        for g in self.groups:
+            add(g, 0)
         if self.undated:
             rows.append(Row("undated_head", 0, count=len(self.undated)))
             rows += [Row("task", 1, item=t) for t in self.undated]
@@ -235,7 +237,7 @@ class GanttView(QWidget):
         p.end()
 
     def _paint_row(self, p: QPainter, row: Row, y: float, g: _Geometry, fm: QFontMetrics, bold: QFont) -> None:
-        indent = 12 + row.depth * 18
+        indent = 12 + row.depth * 14
         if row.kind in ("group", "sub", "undated_head"):
             p.fillRect(QRectF(0, y, LABEL_W, ROW_H), QColor("#F4F8FB" if row.kind != "sub" else "#F9FBFD"))
         p.setPen(QPen(QColor(theme.LINE_SOFT), 1))
@@ -439,7 +441,8 @@ class PlanTab(QWidget):
             b.setMinimumWidth(40)
             grp.addButton(b)
         self.f_member = QComboBox()
-        self.f_project = QComboBox()
+        self.f_project = FolderCombo(state, "filter")  # 選んだフォルダの下すべて
+        self.f_project.setMinimumWidth(160)
         self.f_mode = QComboBox()
         self.f_mode.addItems(plan.MODES)
         self.btn_reload = QPushButton("更新")
@@ -452,7 +455,7 @@ class PlanTab(QWidget):
         bar.addWidget(self.btn_day)
         bar.addWidget(self.btn_week)
         bar.addSpacing(16)
-        for text, w in (("担当", self.f_member), ("プロジェクト", self.f_project), ("表示", self.f_mode)):
+        for text, w in (("担当", self.f_member), ("フォルダ", self.f_project), ("表示", self.f_mode)):
             bar.addWidget(QLabel(text))
             bar.addWidget(w)
         bar.addStretch()
@@ -528,32 +531,22 @@ class PlanTab(QWidget):
             self.refresh()
 
     def _fill_filters(self) -> None:
-        cur_m, cur_p = self.f_member.currentData(), self.f_project.currentData()
-        for c in (self.f_member, self.f_project):
-            c.blockSignals(True)
-            c.clear()
+        cur_m = self.f_member.currentData()
+        self.f_member.blockSignals(True)
+        self.f_member.clear()
         self.f_member.addItem("すべて", None)
         for m in self.members:
             if m.ok:
                 self.f_member.addItem(m.display_name, m.username)
-        self.f_project.addItem("すべて", None)
-        cats = list(self.state.category_colors)
-        used = {t.category for m in self.members if m.ok for t in m.repo.tasks if t.is_work}
-        cats += sorted(c for c in used if c and c not in cats)
-        for c in cats:
-            if c in used:
-                self.f_project.addItem(color_icon(self.state.category_colors.get(c, UNCATEGORIZED_COLOR)), c, c)
-        if "" in used:
-            self.f_project.addItem(color_icon(UNCATEGORIZED_COLOR), plan.UNCATEGORIZED, plan.UNCATEGORIZED)
-        for c, cur in ((self.f_member, cur_m), (self.f_project, cur_p)):
-            c.setCurrentIndex(max(0, c.findData(cur)) if cur is not None else 0)
-            c.blockSignals(False)
+        self.f_member.setCurrentIndex(max(0, self.f_member.findData(cur_m)) if cur_m is not None else 0)
+        self.f_member.blockSignals(False)
+        self.f_project.fill()
 
     # --- 表示 ---
     def refresh(self) -> None:
         groups, undated = plan.build_plan(
             self.members, self.state.today(), me=self.state.own_repo.username,
-            member=self.f_member.currentData(), project=self.f_project.currentData(),
+            member=self.f_member.currentData(), folder=self.f_project.currentData(),
             mode=self.f_mode.currentText())
         actual: dict[str, int] = {}
         for m in self.members:

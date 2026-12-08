@@ -48,7 +48,7 @@ def test_ac16_task_table_read_back(sample_folder, tmp_path):
     assert path.name == "週報_福井_20261109.xlsx"
     ws = openpyxl.load_workbook(path).active
 
-    head = _find(ws, "カテゴリ")
+    head = _find(ws, "フォルダ")
     assert [ws.cell(head, c).value for c in range(1, 10)] == wr.TABLE_HEADER
     got = []
     r = head + 1
@@ -144,11 +144,11 @@ def test_more_than_20_rows_continue_on_page_2(tmp_path):
     logs = [Worklog(f"W-{i}", WEEK, 15 * i, 15 * i + 15, task_id=t.id) for i, t in enumerate(tasks)]
     rep = wr.build_report(tasks, logs, None, "福井", WEEK, TODAY)
     ws = openpyxl.load_workbook(wr.write_xlsx(rep, tmp_path / "w.xlsx")).active
-    head = _find(ws, "カテゴリ")
+    head = _find(ws, "フォルダ")
     assert ws.page_setup.fitToHeight == 0
     assert [b.id for b in ws.row_breaks.brk] == [head + 20]
-    assert ws.cell(head + 21, 1).value == "カテゴリ"  # 2ページ目の先頭で見出しを繰り返す
-    names = [ws.cell(r, 2).value for r in range(head + 1, head + 25) if ws.cell(r, 1).value != "カテゴリ"]
+    assert ws.cell(head + 21, 1).value == "フォルダ"  # 2ページ目の先頭で見出しを繰り返す
+    names = [ws.cell(r, 2).value for r in range(head + 1, head + 25) if ws.cell(r, 1).value != "フォルダ"]
     assert len([n for n in names if n and n.startswith("タスク")]) == 23
 
 

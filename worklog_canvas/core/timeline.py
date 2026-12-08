@@ -110,11 +110,11 @@ def sort_open_tasks(tasks: Iterable[Task]) -> list[Task]:
 
 
 def filter_tasks(tasks: Iterable[Task], text: str) -> list[Task]:
-    """タスク名（またはカテゴリ名）に入力文字を含むものに絞り込む。大文字小文字・前後の空白は無視。"""
+    """タスク名（またはフォルダ名のどれか）に入力文字を含むものに絞り込む。大文字小文字・前後の空白は無視。"""
     q = text.strip().casefold()
     if not q:
         return list(tasks)
-    return [t for t in tasks if q in t.name.casefold() or q in t.category.casefold()]
+    return [t for t in tasks if q in t.name.casefold() or any(q in f.casefold() for f in t.folder_path)]
 
 
 # --- 表示 ------------------------------------------------------------------

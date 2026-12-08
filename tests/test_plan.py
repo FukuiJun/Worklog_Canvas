@@ -45,9 +45,9 @@ def _member(username, display, tasks):
 @pytest.fixture
 def members():
     a = [
-        Task("T-0001", "回路図", category="設計", subcategory="回路", status="進行中", progress=40,
+        Task("T-0001", "回路図", category="設計", subfolders=["回路"], status="進行中", progress=40,
              start_date=D(2026, 11, 2), planned_end=D(2026, 11, 11)),
-        Task("T-0002", "基板図", category="設計", subcategory="基板", status="未着手",
+        Task("T-0002", "基板図", category="設計", subfolders=["基板"], status="未着手",
              start_date=D(2026, 11, 16), planned_end=D(2026, 11, 30)),
         Task("T-0003", "仕様まとめ", category="設計", status="完了", progress=100,
              start_date=D(2026, 10, 26), planned_end=D(2026, 10, 30)),
@@ -58,7 +58,7 @@ def members():
         Task("T-0001", "温度試験", category="評価", status="進行中", progress=20,
              start_date=D(2026, 11, 4), deadline=D(2026, 11, 10)),
         Task("T-0002", "測定器の手配", category="評価", status="未着手"),
-        Task("T-0003", "回路レビュー", category="設計", subcategory="回路", status="進行中", progress=80,
+        Task("T-0003", "回路レビュー", category="設計", subfolders=["回路"], status="進行中", progress=80,
              start_date=D(2026, 11, 5), planned_end=D(2026, 11, 20)),
     ]
     return [_member("fukui", "福井", a), _member("sato", "佐藤", b),
@@ -84,9 +84,9 @@ def test_build_plan_groups(members):
 def test_build_plan_filters(members):
     groups, _ = plan.build_plan(members, TODAY, member="sato")
     assert {t.member for g in groups for t in g.all_tasks()} == {"佐藤"}
-    groups, undated = plan.build_plan(members, TODAY, project="評価")
+    groups, undated = plan.build_plan(members, TODAY, folder=("評価",))
     assert [g.name for g in groups] == ["評価"] and [t.task.name for t in undated] == ["測定器の手配"]
-    groups, _ = plan.build_plan(members, TODAY, project=plan.UNCATEGORIZED)
+    groups, _ = plan.build_plan(members, TODAY, folder=(plan.UNCATEGORIZED,))
     assert [t.task.name for g in groups for t in g.all_tasks()] == ["雑多な調査"]
     groups, _ = plan.build_plan(members, TODAY, mode=plan.MODE_UPCOMING)
     assert [t.task.name for g in groups for t in g.all_tasks()] == ["基板図"]
@@ -141,7 +141,7 @@ def test_tab_shows_all_members_work_tasks(win):
     assert {r.item.username for r in _task_rows(tab.view)} == {"fukui"}
     assert all(r.item.is_mine for r in _task_rows(tab.view))
     tab.f_member.setCurrentIndex(0)
-    tab.f_project.setCurrentIndex(tab.f_project.findData("治具"))
+    tab.f_project.set_path(("治具",))
     assert {r.group.name for r in tab.view.rows if r.kind == "group"} == {"治具"}
 
 

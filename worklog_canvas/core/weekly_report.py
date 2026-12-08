@@ -15,7 +15,7 @@ from typing import Iterable, Mapping
 from . import aggregate as ag
 from . import colors
 from . import timeutil as tu
-from .models import KIND_ONEOFF, STATUS_DONE, STATUS_IN_PROGRESS, Task, WeeklyNote, Worklog
+from .models import KIND_ONEOFF, STATUS_DONE, STATUS_IN_PROGRESS, Task, WeeklyNote, Worklog, folder_label
 
 EMPTY_MESSAGE = "対象週の記録がありません"
 LOCKED_MESSAGE = "ファイルを閉じてから再度実行してください"
@@ -148,6 +148,11 @@ def _auto_next_week(tasks: Iterable[Task]) -> str:
     return "\n".join(lines)
 
 
+def _folder_text(t: Task) -> str:
+    """週報に出すフォルダ（例: 製品A ＞ 回路 ＞ 評価）。フォルダなしは「（未分類）」。"""
+    return folder_label(t.folder_path) if t.folder_path else ag.UNCATEGORIZED_LABEL
+
+
 def build_report(tasks: list[Task], worklogs: list[Worklog], note: WeeklyNote | None, display_name: str,
                  week_start: _dt.date, today: _dt.date, categories: Iterable[str] = (),
                  category_colors: Mapping[str, str] | None = None) -> WeeklyReport:
@@ -169,7 +174,7 @@ def build_report(tasks: list[Task], worklogs: list[Worklog], note: WeeklyNote | 
     for t in tasks:
         if not t.is_work:  # 日常・定期タスクは時間だけを別の表に
             if t.id in main_w or t.id in sub_w:
-                routines.append(RoutineRow(t.id, t.task_type, t.name, t.category or ag.UNCATEGORIZED_LABEL,
+                routines.append(RoutineRow(t.id, t.task_type, t.name, _folder_text(t),
                                            main_w.get(t.id, 0), sub_w.get(t.id, 0)))
             continue
         progress_changed = any(week_start <= e.date <= week_end for e in t.history)
@@ -177,7 +182,7 @@ def build_report(tasks: list[Task], worklogs: list[Worklog], note: WeeklyNote | 
         if not (t.id in main_w or t.id in sub_w or progress_changed or done_in_week):
             continue
         rows.append(TaskRow(
-            task_id=t.id, category=t.category or ag.UNCATEGORIZED_LABEL, name=t.name, status=t.status,
+            task_id=t.id, category=_folder_text(t), name=t.name, status=t.status,
             week_main=main_w.get(t.id, 0), week_sub=sub_w.get(t.id, 0), total_main=main_total.get(t.id, 0),
             progress_start=ag.progress_on(t, week_start - _dt.timedelta(days=1)),
             progress_end=ag.progress_on(t, week_end) if t.history else t.progress,
@@ -280,7 +285,7 @@ def _text_width(text: str) -> float:
 def _line_count(text: str, col_width: float) -> int:
     usable = max(1.0, col_width - 1.0)
     return sum(max(1, -(-int(_text_width(line) + 0.999) // int(usable))) for line in (text or " ").split("\n"))
-TABLE_HEADER = ["カテゴリ", "タスク名", "ステータス", "今週の時間(h)", "今週のサブ時間(h)", "累計時間(h)",
+TABLE_HEADER = ["フォルダ", "タスク名", "ステータス", "今週の時間(h)", "今週のサブ時間(h)", "累計時間(h)",
                 "進捗率（週初→週末）", "完了予定日", "期限"]
 
 

@@ -14,13 +14,15 @@ from PySide6.QtWidgets import (
 
 from ..core import csv_import
 from ..core import timeutil as tu
+from ..core.models import FOLDER_PATH_SEP, folder_label
+from ..core.plan import in_folder
 from ..core.models import (
     KIND_TASK, PRIORITIES, STATUS_NOT_STARTED, STATUSES, TASK_NAME_MAX, TASK_TYPES, TYPE_DAILY, TYPE_RECURRING, TYPE_WORK,
     Task,
 )
 from .state import AppState
 from .task_dialog import TaskDialog
-from .widgets import color_icon
+from .widgets import FolderCombo, color_icon
 from .worklog_dialog import confirm_done
 
 OVERDUE_PLANNED = QColor("#E67E22")  # 完了予定日を過ぎた未完了タスク（橙）
@@ -29,7 +31,7 @@ UNCATEGORIZED = "（未分類）"
 ALL = "すべて"
 OPEN = "未完了"
 
-COLUMNS = ["ID", "タスク名", "種類", "カテゴリ", "サブカテゴリ", "ステータス", "優先度", "開始日", "完了予定日", "期限", "完了日",
+COLUMNS = ["ID", "タスク名", "種類", "フォルダ", "ステータス", "優先度", "開始日", "完了予定日", "期限", "完了日",
            "実績時間", "進捗率"]
 
 
@@ -96,7 +98,7 @@ def duplicate_of(task: Task) -> Task:
     """複製の初期値: 進捗とステータスはリセットし、名前に「（コピー）」を付ける。"""
     suffix = "（コピー）"
     return Task(id="", name=(task.name[:TASK_NAME_MAX - len(suffix)] + suffix), category=task.category,
-                subcategory=task.subcategory,
+                subfolders=list(task.subfolders),
                 status=STATUS_NOT_STARTED, priority=task.priority, start_date=task.start_date,
                 planned_end=task.planned_end, deadline=task.deadline,
                 memo=task.memo, task_type=task.task_type)
@@ -121,13 +123,14 @@ class TaskListTab(QWidget):
         self.btn_dup = QPushButton("複製")
         self.btn_del = QPushButton("削除")
         self.btn_csv = QPushButton("CSVから取り込む…")
-        self.btn_csv.setToolTip("列: タスク名,カテゴリ,完了予定日,期限（任意: サブカテゴリ,種類）"
+        self.btn_csv.setToolTip("列: タスク名,フォルダ（例: 製品A/回路/評価）,完了予定日,期限（任意: 種類）"
                                 "（UTF-8 BOM付き または Shift_JIS）")
         for b in (self.btn_add, self.btn_edit, self.btn_dup, self.btn_del, self.btn_csv):
             bar.addWidget(b)
         bar.addSpacing(20)
-        bar.addWidget(QLabel("カテゴリ"))
-        self.f_category = QComboBox()
+        bar.addWidget(QLabel("フォルダ"))
+        self.f_category = FolderCombo(state, "filter")  # 選んだフォルダの下すべて
+        self.f_category.setMinimumWidth(160)
         bar.addWidget(self.f_category)
         bar.addWidget(QLabel("種類"))
         self.f_type = QComboBox()
@@ -180,19 +183,8 @@ class TaskListTab(QWidget):
         self._fill_category_filter()
 
     def _fill_category_filter(self) -> None:
-        """カテゴリの絞り込み。カテゴリの下にサブカテゴリを字下げして並べる（data は (カテゴリ, サブ)）。"""
-        cur = self.f_category.currentData()
-        self.f_category.blockSignals(True)
-        self.f_category.clear()
-        self.f_category.addItem(ALL, None)
-        for name, color in self.state.category_colors.items():
-            self.f_category.addItem(color_icon(color), name, (name, None))
-            for sub in self.state.subcategories.get(name, []):
-                self.f_category.addItem(f"　└ {sub}", (name, sub))
-        self.f_category.addItem(UNCATEGORIZED, ("", None))
-        idx = next((i for i in range(self.f_category.count()) if self.f_category.itemData(i) == cur), 0)
-        self.f_category.setCurrentIndex(idx)
-        self.f_category.blockSignals(False)
+        """フォルダの絞り込みを作り直す（選んでいたフォルダはそのまま）。"""
+        self.f_category.fill()
         self.refresh()
 
     def filtered_tasks(self) -> list[Task]:
@@ -202,10 +194,8 @@ class TaskListTab(QWidget):
         for t in self.state.repo.tasks:
             if kind not in (ALL, "") and t.task_type != kind:
                 continue
-            if cat_filter is not None:
-                cat, sub = cat_filter
-                if t.category != cat or (sub is not None and t.subcategory != sub):
-                    continue
+            if cat_filter is not None and not in_folder(t, cat_filter):
+                continue
             if st == OPEN and not t.is_open:
                 continue
             if st not in (ALL, OPEN) and t.status != st:
@@ -234,10 +224,11 @@ class TaskListTab(QWidget):
             kind_item = SortItem(t.task_type)
             kind_item.setData(Qt.UserRole, TASK_TYPES.index(t.task_type))
             cells.append(kind_item)
-            cat = SortItem(t.category or "")
+            cat = SortItem(folder_label(t.folder_path))
+            cat.setData(Qt.UserRole, FOLDER_PATH_SEP.join(t.folder_path) if t.folder_path else "\uffff")
             cat.setIcon(color_icon(self.state.task_color(t)))
+            cat.setToolTip(folder_label(t.folder_path) or "（フォルダなし）")
             cells.append(cat)
-            cells.append(SortItem(t.subcategory or ""))
             # 日常・定期タスクはステータス・優先度を持たない（「—」）
             st = SortItem(t.status if t.is_work else "—")
             st.setData(Qt.UserRole, STATUSES.index(t.status) if t.is_work else -1)

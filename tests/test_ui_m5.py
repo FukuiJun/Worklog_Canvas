@@ -185,10 +185,10 @@ def test_settings_display_name_and_view_range(win, sample_folder):
 def test_settings_category_in_use_cannot_be_deleted(win, monkeypatch):
     dlg = SettingsDialog(win.state, win)
     for i in range(dlg.cat_list.topLevelItemCount()):
-        if dlg.cat_list.topLevelItem(i).data(0, Qt.UserRole) == "治具":
+        if dlg.cat_list.topLevelItem(i).data(0, Qt.UserRole) == ("治具",):
             dlg.cat_list.setCurrentItem(dlg.cat_list.topLevelItem(i))
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
-    dlg._delete_category()
+    dlg._delete_folder()
     assert "使われているため" in dlg.cat_err.text()
     assert "治具" in win.state.folder.category_colors()
 

@@ -1,4 +1,4 @@
-"""タスクの追加・編集ダイアログ（F-01）と、カテゴリ・サブカテゴリの追加。"""
+"""タスクの追加・編集ダイアログ（F-01）と、フォルダの追加。"""
 from __future__ import annotations
 
 import copy
@@ -8,42 +8,71 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
-    QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
-from ..core.colors import next_category_color
+from ..core.colors import UNCATEGORIZED_COLOR, next_category_color
 from ..core.models import (
-    KIND_TASK, PRIORITIES, STATUS_DONE, STATUSES, TASK_NAME_MAX, TASK_TYPES, TYPE_DAILY, TYPE_RECURRING,
-    TYPE_WORK, Category, Task, ValidationError,
+    KIND_TASK, MAX_FOLDER_DEPTH, PRIORITIES, STATUS_DONE, STATUSES, TASK_NAME_MAX, TASK_TYPES, TYPE_DAILY,
+    TYPE_RECURRING, TYPE_WORK, Task, ValidationError,
 )
 from .state import AppState
 from .widgets import (
-    OptionalDateEdit, ProgressBarInput, RadioChoice, color_icon, error_label, row_label, show_error,
+    FolderCombo, OptionalDateEdit, ProgressBarInput, RadioChoice, color_icon, error_label, iter_folders, row_label,
+    show_error,
 )
 from .worklog_dialog import confirm_done
 
 
-class CategoryDialog(QDialog):
-    def __init__(self, state: AppState, parent=None):
+class FolderDialog(QDialog):
+    """フォルダの追加。「追加する場所」（一番上＝製品、またはあるフォルダの下）と名前、一番上のときだけ色。"""
+
+    TOP = "（一番上：製品など）"
+
+    def __init__(self, state: AppState, parent_path=(), parent=None):
         super().__init__(parent)
-        self.setWindowTitle("カテゴリの追加")
+        self.setWindowTitle("フォルダの追加")
         self.state = state
-        self.color = next_category_color(set(state.category_colors.values()))
+        self.created_path: tuple | None = None
+        self.place = QComboBox()
+        self.place.addItem(self.TOP, ())
+        for path, depth in iter_folders(state.folder_tree):
+            if len(path) < MAX_FOLDER_DEPTH:  # 4段目の下には作れない
+                label = path[0] if depth == 0 else "　" * depth + "└ " + path[-1]
+                icon = color_icon(state.category_colors.get(path[0], UNCATEGORIZED_COLOR))
+                self.place.addItem(icon, label, path)
+        idx = next((k for k in range(self.place.count()) if self.place.itemData(k) == tuple(parent_path)), 0)
+        self.place.setCurrentIndex(idx)
         self.name = QLineEdit()
+        self.name.setPlaceholderText("例: 製品A／回路／評価")
+        self.color = next_category_color(set(state.category_colors.values()))
         self.color_btn = QPushButton()
         self.color_btn.clicked.connect(self._pick)
         self._show_color()
         self.err = error_label()
         form = QFormLayout()
-        form.addRow("カテゴリ名", self.name)
+        self.form = form
+        form.addRow("追加する場所", self.place)
+        form.addRow("フォルダ名", self.name)
         form.addRow("色", self.color_btn)
+        hint = QLabel(f"フォルダは{MAX_FOLDER_DEPTH}段まで（例: 製品 → 分野 → 工程）。色は一番上のフォルダに付きます。"
+                      "細かい作業の内容はタスク名にしてください。")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #5B6B7B;")
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         lay = QVBoxLayout(self)
         lay.addLayout(form)
+        lay.addWidget(hint)
         lay.addWidget(self.err)
         lay.addWidget(buttons)
+        self.setMinimumWidth(460)
+        self.place.currentIndexChanged.connect(self._sync)
+        self._sync()
+
+    def _sync(self) -> None:
+        self.form.setRowVisible(self.color_btn, not self.place.currentData())
 
     def _show_color(self) -> None:
         self.color_btn.setIcon(color_icon(self.color, 16))
@@ -56,35 +85,22 @@ class CategoryDialog(QDialog):
             self._show_color()
 
     def _save(self) -> None:
-        cat = Category(self.name.text().strip(), self.color)
+        parent_path = tuple(self.place.currentData() or ())
+        path = (*parent_path, self.name.text().strip())
         try:
-            added = self.state.folder.add_category(cat)
+            self.state.folder.add_folder(list(path), self.color if not parent_path else None)
         except ValidationError as e:
             show_error(self.err, str(e))
+            return
+        except KeyError:
+            show_error(self.err, "追加する場所のフォルダが見つかりません（他の人が削除した可能性があります）")
             return
         except OSError as e:
             show_error(self.err, f"保存できませんでした: {e}")
             return
-        if not added:
-            show_error(self.err, None)  # 既にある → そのカテゴリを選ぶだけ
-        self.created_name = cat.name
+        self.created_path = path  # 既にある場合も、そのフォルダを選ぶ
         self.state.reload_categories()
         self.accept()
-
-
-def add_subcategory_dialog(parent, state: AppState, category: str) -> str | None:
-    """カテゴリの下にサブカテゴリを追加する。追加（または既にある）名前を返す。"""
-    name, ok = QInputDialog.getText(parent, "サブカテゴリの追加", f"「{category}」の下に追加するサブカテゴリ名")
-    if not ok or not name.strip():
-        return None
-    try:
-        state.folder.add_subcategory(category, name.strip())
-    except (ValidationError, KeyError, OSError) as e:
-        QMessageBox.warning(parent, "サブカテゴリの追加",
-                            f"追加できませんでした: {e if not isinstance(e, KeyError) else 'カテゴリが見つかりません'}")
-        return None
-    state.reload_categories()
-    return name.strip()
 
 
 class TaskDialog(QDialog):
@@ -114,31 +130,18 @@ class TaskDialog(QDialog):
         nl.addWidget(self.name)
         nl.addWidget(self.name_err)
 
-        self.category = QComboBox()
-        cat_box = QWidget()
-        cl = QHBoxLayout(cat_box)
-        cl.setContentsMargins(0, 0, 0, 0)
-        cl.addWidget(self.category, 1)
-        btn_cat = QPushButton("新しく追加…")
-        btn_cat.setToolTip("新しいカテゴリを追加")
-        btn_cat.setMinimumWidth(150)
-        btn_cat.clicked.connect(self._new_category)
-        cl.addWidget(btn_cat)
-        self._fill_categories(base.category)
-
-        # サブカテゴリ（選んだカテゴリの下の分類）
-        self.subcategory = QComboBox()
-        sub_box = QWidget()
-        sl = QHBoxLayout(sub_box)
-        sl.setContentsMargins(0, 0, 0, 0)
-        sl.addWidget(self.subcategory, 1)
-        self.btn_sub = QPushButton("新しく追加…")
-        self.btn_sub.setToolTip("選んだカテゴリの下に新しいサブカテゴリを追加")
-        self.btn_sub.setMinimumWidth(150)
-        self.btn_sub.clicked.connect(self._new_subcategory)
-        sl.addWidget(self.btn_sub)
-        self._fill_subcategories(base.subcategory)
-        self.category.currentIndexChanged.connect(lambda _i: self._fill_subcategories(""))
+        # フォルダ（製品 → 分野 → 工程 …の入れ子）
+        self.folder_combo = FolderCombo(state, "pick")
+        self.folder_combo.set_path(base.folder_path)
+        folder_box = QWidget()
+        fl = QHBoxLayout(folder_box)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.addWidget(self.folder_combo, 1)
+        self.btn_folder = QPushButton("新しく追加…")
+        self.btn_folder.setToolTip("選んでいるフォルダの下（または一番上）に新しいフォルダを追加")
+        self.btn_folder.setMinimumWidth(150)
+        self.btn_folder.clicked.connect(self._new_folder)
+        fl.addWidget(self.btn_folder)
 
         self.status = RadioChoice(STATUSES)
         self.status.setCurrentText(base.status)
@@ -179,8 +182,7 @@ class TaskDialog(QDialog):
         self.form = form
         form.addRow("種類", type_box)
         form.addRow("タスク名 *", name_box)
-        form.addRow("カテゴリ", cat_box)
-        form.addRow("サブカテゴリ", sub_box)
+        form.addRow("フォルダ", folder_box)
         form.addRow(row_label("ステータス"), self.status)
         form.addRow(row_label("優先度"), self.priority)
         # 日付4項目は2行にまとめる（開始日・完了予定日 / 期限・完了日）
@@ -239,41 +241,12 @@ class TaskDialog(QDialog):
         }[kind])
         self.adjustSize()
 
-    def _fill_categories(self, select: str) -> None:
-        self.category.clear()
-        self.category.addItem("（なし）", "")
-        for name, color in self.state.category_colors.items():
-            self.category.addItem(color_icon(color), name, name)
-        if select and self.category.findData(select) < 0:  # categories.json にないカテゴリ
-            self.category.addItem(select, select)
-        self.category.setCurrentIndex(max(0, self.category.findData(select)))
-
-    def _new_category(self) -> None:
-        dlg = CategoryDialog(self.state, self)
-        if dlg.exec():
-            self._fill_categories(dlg.created_name)
-
-    def _fill_subcategories(self, select: str) -> None:
-        cat = self.category.currentData() or ""
-        self.subcategory.clear()
-        self.subcategory.addItem("（なし）", "")
-        for name in self.state.subcategories.get(cat, []):
-            self.subcategory.addItem(name, name)
-        if select and self.subcategory.findData(select) < 0:  # categories.json にないサブカテゴリ
-            self.subcategory.addItem(select, select)
-        self.subcategory.setCurrentIndex(max(0, self.subcategory.findData(select)))
-        has_cat = bool(cat)
-        self.subcategory.setEnabled(has_cat)
-        self.btn_sub.setEnabled(has_cat)
-        self.subcategory.setToolTip("" if has_cat else "先にカテゴリを選んでください")
-
-    def _new_subcategory(self) -> None:
-        cat = self.category.currentData() or ""
-        if not cat:
-            return
-        name = add_subcategory_dialog(self, self.state, cat)
-        if name:
-            self._fill_subcategories(name)
+    def _new_folder(self) -> None:
+        cur = tuple(self.folder_combo.path() or ())
+        parent = cur if len(cur) < MAX_FOLDER_DEPTH else cur[:-1]
+        dlg = FolderDialog(self.state, parent, self)
+        if dlg.exec() and dlg.created_path:
+            self.folder_combo.fill(dlg.created_path)
 
     def _status_changed(self, status: str) -> None:
         """完了にしたら完了日に今日を自動入力、完了以外に戻したら空にする。"""
@@ -287,8 +260,8 @@ class TaskDialog(QDialog):
         return replace(
             base,
             name=self.name.text().strip(),
-            category=self.category.currentData() or "",
-            subcategory=(self.subcategory.currentData() or "") if self.category.currentData() else "",
+            category=(self.folder_combo.path() or ("",))[0],
+            subfolders=list((self.folder_combo.path() or ())[1:]),
             status=self.status.currentText(),
             priority=self.priority.currentText(),
             start_date=self.start_date.date(),

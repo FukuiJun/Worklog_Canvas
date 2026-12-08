@@ -62,7 +62,7 @@ class MainWindow(QMainWindow):
         self.user_combo.setMinimumWidth(160)
         top.addWidget(self.user_combo)
         self.btn_refresh = QPushButton("更新")
-        self.btn_refresh.setToolTip("共有フォルダから読み込み直す（他のメンバーの記録、カテゴリ）。自動では更新しません")
+        self.btn_refresh.setToolTip("共有フォルダから読み込み直す（他のメンバーの記録、フォルダ）。自動では更新しません")
         top.addWidget(self.btn_refresh)
         self.banner = QLabel()
         self.banner.setStyleSheet("background:#FFF3C4; color:#5D4200; padding:5px 14px; border-radius:13px;"

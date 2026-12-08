@@ -355,3 +355,95 @@ def enable_calendar_hover(date_edit: QDateEdit) -> None:
     if cal is not None and not cal.property("_wc_hover"):
         cal.setProperty("_wc_hover", True)
         _CalendarHover(cal)
+
+
+# --- フォルダ ---------------------------------------------------------------
+def iter_folders(tree, prefix=()):
+    """フォルダの木を上から順に (パス, 段の深さ0〜) で返す。"""
+    for node in tree:
+        path = (*prefix, node.name)
+        yield path, len(prefix)
+        yield from iter_folders(node.children, path)
+
+
+class FolderCombo(QComboBox):
+    """フォルダの木を字下げして並べたプルダウン。currentData() はパス（tuple）。
+
+    mode="pick": 先頭に「（なし）」（データ ()）。タスクの入力用。
+    mode="filter": 先頭に「すべて」（データ None）、最後に「（未分類）」（データ ("（未分類）",)）。絞り込み用。
+    """
+
+    NONE_LABEL = "（なし）"
+    ALL_LABEL = "すべて"
+    UNCATEGORIZED = "（未分類）"
+
+    def __init__(self, state, mode: str = "pick", parent=None):
+        super().__init__(parent)
+        self.state = state
+        self.mode = mode
+        self.setMaxVisibleItems(20)
+        self.fill()
+
+    def fill(self, select=None) -> None:
+        cur = self.path() if select is None else tuple(select)
+        self.blockSignals(True)
+        self.clear()
+        if self.mode == "filter":
+            self.addItem(self.ALL_LABEL, None)
+        else:
+            self.addItem(self.NONE_LABEL, ())
+        colors = self.state.category_colors
+        for path, depth in iter_folders(self.state.folder_tree):
+            if depth == 0:
+                self.addItem(color_icon(colors.get(path[0], "#6D4C41")), path[0], path)
+            else:
+                self.addItem("　" * depth + "└ " + path[-1], path)
+            self.setItemData(self.count() - 1, folder_label_text(path), Qt.ToolTipRole)
+        if self.mode == "filter":
+            self.addItem(self.UNCATEGORIZED, (self.UNCATEGORIZED,))
+        self.blockSignals(False)
+        self.set_path(cur)
+
+    def path(self):
+        return self.currentData()
+
+    def display_text(self) -> str:
+        """閉じているときに出す文字。字下げした名前ではなく、パス全体（例: 製品A ＞ 回路 ＞ 評価）。"""
+        path = self.currentData()
+        if path and path != (self.UNCATEGORIZED,):
+            return folder_label_text(path)
+        return self.currentText()
+
+    def paintEvent(self, ev):
+        from PySide6.QtWidgets import QStyle, QStyleOptionComboBox, QStylePainter
+        painter = QStylePainter(self)
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        opt.currentText = self.display_text()
+        path = self.currentData()
+        if path and path != (self.UNCATEGORIZED,):
+            opt.currentIcon = color_icon(self.state.category_colors.get(path[0], "#6D4C41"))
+        painter.drawComplexControl(QStyle.CC_ComboBox, opt)
+        painter.drawControl(QStyle.CE_ComboBoxLabel, opt)
+        painter.end()
+
+    def set_path(self, path) -> None:
+        """path を選ぶ。木にないパス（他の人が消したフォルダなど）は末尾に足して選ぶ。"""
+        if path is None:
+            self.setCurrentIndex(0)
+            return
+        path = tuple(path)
+        for i in range(self.count()):
+            if self.itemData(i) == path:
+                self.setCurrentIndex(i)
+                return
+        if not path:
+            self.setCurrentIndex(0)
+            return
+        self.addItem(folder_label_text(path), path)
+        self.setCurrentIndex(self.count() - 1)
+
+
+def folder_label_text(path) -> str:
+    from ..core.models import folder_label
+    return folder_label(path)

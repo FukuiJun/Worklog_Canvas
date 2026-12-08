@@ -34,7 +34,7 @@ class AppState(QObject):
         self.locked_by: str | None = None  # 他のPCで使用中のため閲覧モードのとき、その相手
         self.editor = WorklogEditor(repo)
         self.category_colors: dict[str, str] = {}
-        self.subcategories: dict[str, list[str]] = {}  # カテゴリ名 → サブカテゴリ名
+        self.folder_tree: list = []  # フォルダの木（一番上は Category、その下は FolderNode）
         repo.on_save_state = lambda _r: self.save_state_changed.emit()
         self.reload_categories()
 
@@ -64,9 +64,9 @@ class AppState(QObject):
         try:
             cats = self.folder.load_categories()
             self.category_colors = {c.name: c.color for c in cats}
-            self.subcategories = {c.name: list(c.subs) for c in cats}
+            self.folder_tree = cats
         except (JsonFormatError, OSError) as e:
-            self.error.emit(f"カテゴリ（categories.json）を読み込めませんでした: {e}")
+            self.error.emit(f"フォルダ（categories.json）を読み込めませんでした: {e}")
             return
         self.categories_changed.emit()
 
