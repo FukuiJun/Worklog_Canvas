@@ -52,10 +52,10 @@ def report_html(rep: wr.WeeklyReport) -> str:
                    + "".join(f"<th>{e(x)}</th>" for x in wr.TABLE_HEADER) + "</tr>")
         for i, r in enumerate(rep.rows):
             if i == wr.ROWS_PER_FIRST_PAGE:
-                out.append("<tr><td colspan='9' style='color:#888'>― ここから2ページ目 ―</td></tr>")
+                out.append("<tr><td colspan='8' style='color:#888'>― ここから2ページ目 ―</td></tr>")
             out.append(
                 f"<tr><td>{e(r.category)}</td><td>{e(r.name)}</td><td align='center'>{e(r.status)}</td>"
-                f"<td align='right'>{h(r.week_main)}</td><td align='right'>{h(r.week_sub)}</td>"
+                f"<td align='right'>{h(r.week_main)}</td>"
                 f"<td align='right'>{h(r.total_main)}</td>"
                 f"<td align='right'>{r.progress_start}%→{r.progress_end}%</td>"
                 f"<td>{r.planned_end or ''}</td><td>{r.deadline or ''}</td></tr>")
@@ -64,21 +64,20 @@ def report_html(rep: wr.WeeklyReport) -> str:
         out.append("<p>（なし）</p>")
     if rep.routines:
         out.append("<h3>日常・定期の作業</h3><table border='1' cellspacing='0' cellpadding='3'>"
-                   "<tr style='background:#F2F2F2'><th>種類</th><th>タスク名</th><th>今週の時間</th><th>サブ時間</th></tr>")
+                   "<tr style='background:#F2F2F2'><th>種類</th><th>タスク名</th><th>今週の時間</th></tr>")
         for r in rep.routines:
             out.append(f"<tr><td align='center'>{e(r.task_type)}</td><td>{e(r.name)}</td>"
-                       f"<td align='right'>{h(r.week_main)}</td><td align='right'>{h(r.week_sub)}</td></tr>")
+                       f"<td align='right'>{h(r.week_main)}</td></tr>")
         out.append("</table>")
     out.append("<h3>単発作業</h3>")
     if rep.oneoffs:
         out.append("<table border='1' cellspacing='0' cellpadding='3'><tr style='background:#F2F2F2'>"
-                   "<th>日付</th><th>時間帯</th><th>タイトル</th><th>区分</th><th>時間</th></tr>")
+                   "<th>日付</th><th>時間帯</th><th>タイトル</th><th>時間</th></tr>")
         for o in rep.oneoffs:
             out.append(f"<tr><td>{o.date:%m/%d}({wr.WEEKDAYS[o.date.weekday()]})</td>"
                        f"<td>{tu.format_hhmm(o.start)}〜{tu.format_hhmm(o.end)}</td><td>{e(o.title)}</td>"
-                       f"<td align='center'>{'サブ' if o.is_sub else 'メイン'}</td>"
                        f"<td align='right'>{h(o.minutes)}</td></tr>")
-        out.append(f"<tr><td colspan='4' align='right'><b>合計（メイン）</b></td>"
+        out.append(f"<tr><td colspan='3' align='right'><b>合計</b></td>"
                    f"<td align='right'><b>{h(rep.oneoff_main_total)}</b></td></tr></table>")
     else:
         out.append("<p>（なし）</p>")

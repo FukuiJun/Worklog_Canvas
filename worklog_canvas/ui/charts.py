@@ -90,7 +90,7 @@ class DailyStackChart(_ChartBase):
         super().__init__(parent)
         self.setFixedHeight(260)
         self.stacks: list[ag.DayStack] = []
-        self.color_of = lambda seg: "#9E9E9E"
+        self.color_of = lambda seg: "#8A8A8A"
         self.label_of = lambda seg: seg.key
 
     def set_data(self, stacks, color_of, label_of) -> None:
@@ -159,7 +159,7 @@ class TaskBarChart(_ChartBase):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.rows: list[tuple[str, int, str, int]] = []  # (表示名, 分, 色, サブ時間の分)
+        self.rows: list[tuple[str, int, str, int]] = []  # (表示名, 分, 色, 未使用)
         self.setFixedHeight(40)
 
     def set_data(self, rows) -> None:
@@ -198,13 +198,7 @@ class TaskBarChart(_ChartBase):
             p.setPen(TEXT)
             value = tu.format_hours(m)
             p.drawText(QRectF(r.right() + 6, y, value_w, self.ROW), Qt.AlignLeft | Qt.AlignVCenter, value)
-            if sub:
-                p.setPen(TEXT_MUTED)
-                p.drawText(QRectF(r.right() + 10 + fm.horizontalAdvance(value), y, value_w, self.ROW),
-                           Qt.AlignLeft | Qt.AlignVCenter, f"（サブ {tu.format_hours(sub)}）")
-            tip = f"{label}\nメイン時間 {tu.format_hours(m)}"
-            if sub:
-                tip += f"／サブ時間 {tu.format_hours(sub)}"
+            tip = f"{label}\n{tu.format_hours(m)}"
             self._hits.append(_Hit(QRectF(0, y, self.width(), self.ROW), tip))
         p.end()
 

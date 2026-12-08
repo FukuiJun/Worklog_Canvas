@@ -76,9 +76,6 @@ class MonthView(QWidget):
             name = tl.main_label(w, tasks)
             span = f"{tu.format_hhmm(w.start)}〜{tu.format_hhmm(w.end)}"
             tip = f"{name}\n{span}（{tu.format_hours(w.duration)}）"
-            subs = tl.sub_labels(w, tasks)
-            if subs:
-                tip += "\n" + "\n".join(f"＋ {s}" for s in subs)
             out.append(Chip("worklog", w.start, f"{_hm(w.start)} {name}", tip,
                             QColor(self.state.worklog_color(w, tasks))))
         if not self.state.viewing_other:  # 予定表ファイルと定期の予定は自分のもの

@@ -6,6 +6,7 @@ import datetime as _dt
 from PySide6.QtCore import QDate, QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QTextCharFormat
 from PySide6.QtWidgets import (
+    QColorDialog, QDialog, QDialogButtonBox, QGridLayout, QPushButton, QVBoxLayout,
     QAbstractItemView, QButtonGroup, QCalendarWidget, QComboBox, QDateEdit, QHBoxLayout, QLabel,
     QLineEdit, QRadioButton, QSizePolicy, QSlider, QSpinBox, QToolButton, QWidget,
 )
@@ -392,10 +393,9 @@ class CategoryFilterCombo(QComboBox):
             self.addItem(self.ALL_LABEL, None)
         else:
             self.addItem(self.NONE_LABEL, ())
-        colors = self.state.category_colors
         for path, depth in iter_categories(self.state.category_tree):
             if depth == 0:
-                self.addItem(color_icon(colors.get(path[0], "#6D4C41")), path[0], path)
+                self.addItem(color_icon(self.state.category_color(path[0])), path[0], path)
             else:
                 self.addItem("　" * depth + "└ " + path[-1], path)
             self.setItemData(self.count() - 1, category_label_text(path), Qt.ToolTipRole)
@@ -422,7 +422,7 @@ class CategoryFilterCombo(QComboBox):
         opt.currentText = self.display_text()
         path = self.currentData()
         if path and path != (self.UNCATEGORIZED,):
-            opt.currentIcon = color_icon(self.state.category_colors.get(path[0], "#6D4C41"))
+            opt.currentIcon = color_icon(self.state.category_color(path[0]))
         painter.drawComplexControl(QStyle.CC_ComboBox, opt)
         painter.drawControl(QStyle.CE_ComboBoxLabel, opt)
         painter.end()
@@ -505,7 +505,7 @@ class CategoryPicker(QWidget):
         if k == 0:
             combo.addItem(self.NONE_LABEL, None)
             for c in self._children(()):
-                combo.addItem(color_icon(self.state.category_colors.get(c.name, "#6D4C41")), c.name, c.name)
+                combo.addItem(color_icon(self.state.category_color(c.name)), c.name, c.name)
         else:
             combo.addItem(self.NO_BRANCH, None)
             for b in self._children(prefix):
@@ -559,3 +559,111 @@ class CategoryPicker(QWidget):
 
     def display_text(self) -> str:
         return category_label_text(self.path())
+
+
+# --- 色を選ぶ画面 -----------------------------------------------------------
+class _ColorPreview(QWidget):
+    """選んだ色で、作業バーがどう見えるかの見本（タイムラインと同じ描き方）。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.color = "#3A84D9"
+        self.setFixedHeight(52)
+        self.setMinimumWidth(300)
+
+    def set_color(self, color: str) -> None:
+        self.color = color
+        self.update()
+
+    def paintEvent(self, _ev):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QFont
+        from ..core.colors import readable, tint_hex
+        shown = readable(self.color)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(1, 2, self.width() - 2, self.height() - 4)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(tint_hex(shown)))
+        p.drawRoundedRect(r, 10, 10)
+        p.setBrush(QColor(shown))
+        p.drawEllipse(QRectF(r.left() + 10, r.top() + 10, 9, 9))
+        p.setPen(QColor("#1E2A36"))
+        bold = QFont(self.font())
+        bold.setBold(True)
+        p.setFont(bold)
+        p.drawText(QRectF(r.left() + 26, r.top() + 4, r.width() - 30, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   "回路図レビュー")
+        p.setFont(self.font())
+        p.drawText(QRectF(r.left() + 26, r.top() + 24, r.width() - 30, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   "2.0h  10:00〜12:00")
+        p.end()
+
+
+class ColorPickerDialog:
+    """見やすいことを確かめた色（プリセット）から選ぶ画面。「その他の色…」で自由な色も選べる。"""
+
+    @staticmethod
+    def get_color(initial: str | None, parent=None, title: str = "色を選ぶ") -> str | None:
+        """選んだ色（#RRGGBB）を返す。キャンセルなら None。"""
+        dlg = _ColorPickerDialog(initial, parent, title)
+        return dlg.selected if dlg.exec() else None
+
+
+class _ColorPickerDialog(QDialog):
+    COLUMNS = 8
+
+    def __init__(self, initial: str | None, parent=None, title: str = "色を選ぶ"):
+        super().__init__(parent)
+        from ..core.colors import PRESET_COLORS
+        self.setWindowTitle(title)
+        self.selected = (initial or PRESET_COLORS[0][1]).upper()
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self.swatches: dict[str, QToolButton] = {}
+        for i, (name, color) in enumerate(PRESET_COLORS):
+            b = QToolButton()
+            b.setObjectName("swatch")
+            b.setCheckable(True)
+            b.setFixedSize(36, 36)
+            b.setIcon(color_icon(color, 24))
+            b.setIconSize(QSize(24, 24))
+            b.setToolTip(f"{name}（{color}）")
+            b.setAccessibleName(name)
+            b.clicked.connect(lambda _c=False, c=color: self.choose(c))
+            grid.addWidget(b, i // self.COLUMNS, i % self.COLUMNS)
+            self.swatches[color] = b
+        self.preview = _ColorPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet("color: #5B6B7B;")
+        other = QPushButton("その他の色…")
+        other.clicked.connect(self._other)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("背景の上でも見やすい色から選べます"))
+        lay.addLayout(grid)
+        lay.addWidget(QLabel("見え方"))
+        lay.addWidget(self.preview)
+        row = QHBoxLayout()
+        row.addWidget(other)
+        row.addWidget(self.note, 1)
+        lay.addLayout(row)
+        lay.addWidget(buttons)
+        self.choose(self.selected)
+
+    def choose(self, color: str) -> None:
+        from ..core.colors import is_readable
+        self.selected = color.upper()
+        for c, b in self.swatches.items():
+            b.setChecked(c == self.selected)
+        self.preview.set_color(self.selected)
+        self.note.setText("" if is_readable(self.selected) else
+                          "この色は背景に対して淡いため、画面では少し濃くして表示します。")
+
+    def _other(self) -> None:
+        c = QColorDialog.getColor(QColor(self.selected), self, "その他の色")
+        if c.isValid():
+            self.choose(c.name())

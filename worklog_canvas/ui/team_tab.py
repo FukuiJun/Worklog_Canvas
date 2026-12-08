@@ -97,11 +97,8 @@ class TeamCanvas(QWidget):
             for w in d.worklogs:
                 r = self._rect(i, w.start, w.end)
                 if r is not None and r.contains(pos):
-                    subs = tl.sub_labels(w, tasks)
                     text = (f"{d.member.display_name}\n{tl.main_label(w, tasks)}\n"
                             f"{tu.format_hhmm(w.start)}〜{tu.format_hhmm(w.end)}（{tu.format_hours(w.duration)}）")
-                    if subs:
-                        text += "\n" + "\n".join(f"＋ {x}" for x in subs)
                     QToolTip.showText(ev.globalPosition().toPoint(), text, self)
                     return
         QToolTip.hideText()

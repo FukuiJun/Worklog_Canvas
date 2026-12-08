@@ -5,9 +5,8 @@ import copy
 from dataclasses import replace
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -18,7 +17,7 @@ from ..core.models import (
 )
 from .state import AppState
 from .widgets import (
-    CategoryPicker, OptionalDateEdit, ProgressBarInput, RadioChoice, color_icon, error_label, iter_categories, row_label,
+    CategoryPicker, ColorPickerDialog, OptionalDateEdit, ProgressBarInput, RadioChoice, color_icon, error_label, iter_categories, row_label,
     show_error,
 )
 from .worklog_dialog import confirm_done
@@ -39,7 +38,7 @@ class BranchDialog(QDialog):
         for path, depth in iter_categories(state.category_tree):
             if len(path) < MAX_CATEGORY_DEPTH:  # 4段目の下には作れない
                 label = path[0] if depth == 0 else "　" * depth + "└ " + path[-1]
-                icon = color_icon(state.category_colors.get(path[0], UNCATEGORIZED_COLOR))
+                icon = color_icon(state.category_color(path[0]))
                 self.place.addItem(icon, label, path)
         idx = next((k for k in range(self.place.count()) if self.place.itemData(k) == tuple(parent_path)), 0)
         self.place.setCurrentIndex(idx)
@@ -79,9 +78,9 @@ class BranchDialog(QDialog):
         self.color_btn.setText(self.color)
 
     def _pick(self) -> None:
-        c = QColorDialog.getColor(QColor(self.color), self, "色を選ぶ")
-        if c.isValid():
-            self.color = c.name().upper()
+        c = ColorPickerDialog.get_color(self.color, self, "カテゴリの色を選ぶ")
+        if c:
+            self.color = c
             self._show_color()
 
     def _save(self) -> None:
@@ -281,9 +280,9 @@ class TaskDialog(QDialog):
         self.color_clear.setVisible(bool(self.task_color))
 
     def _pick_task_color(self) -> None:
-        c = QColorDialog.getColor(QColor(self.task_color or self._category_color()), self, "タスクの色を選ぶ")
-        if c.isValid():
-            self.task_color = c.name().upper()
+        c = ColorPickerDialog.get_color(self.task_color or self._category_color(), self, "タスクの色を選ぶ")
+        if c:
+            self.task_color = c
             self._show_task_color()
 
     def _clear_task_color(self) -> None:

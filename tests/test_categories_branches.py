@@ -259,11 +259,11 @@ def test_new_category_from_task_dialog(win, monkeypatch):
 
 def test_task_color_in_dialog(win, monkeypatch):
     from PySide6.QtGui import QColor
-    from PySide6.QtWidgets import QColorDialog
+    from worklog_canvas.ui.widgets import ColorPickerDialog
     dlg = _dialog(win)
     dlg.category_picker.set_path(("設計",))
     assert dlg.color_btn.text().startswith("カテゴリの色") and dlg.color_clear.isHidden()
-    monkeypatch.setattr(QColorDialog, "getColor", lambda *a, **k: QColor("#e34948"))
+    monkeypatch.setattr(ColorPickerDialog, "get_color", staticmethod(lambda *a, **k: "#E34948"))
     dlg._pick_task_color()
     assert dlg.task_color == "#E34948" and not dlg.color_clear.isHidden()
     dlg.name.setText("色つき")
@@ -415,8 +415,8 @@ def test_settings_tree_shows_and_edits_categories(win, monkeypatch):
     assert "4段まで" in dlg.cat_err.text()
     # カテゴリの色を変える（枝を選んでいてもそのカテゴリの色）
     from PySide6.QtGui import QColor
-    from PySide6.QtWidgets import QColorDialog
-    monkeypatch.setattr(QColorDialog, "getColor", lambda *a, **k: QColor("#008300"))
+    from worklog_canvas.ui.widgets import ColorPickerDialog
+    monkeypatch.setattr(ColorPickerDialog, "get_color", staticmethod(lambda *a, **k: "#008300"))
     dlg._change_color()
     assert win.state.category_colors["設計"] == "#008300"
 

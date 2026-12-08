@@ -42,8 +42,7 @@ class TaskRow:
     category: str
     name: str
     status: str
-    week_main: int  # 今週の時間（メイン、分）
-    week_sub: int  # 今週のサブ時間（分）
+    week_main: int  # 今週の時間（分）
     total_main: int  # 累計時間（メイン、週末まで、分）
     progress_start: int  # 週初（前週末時点）の進捗率
     progress_end: int  # 週末時点の進捗率
@@ -59,7 +58,6 @@ class RoutineRow:
     name: str
     category: str
     week_main: int
-    week_sub: int
 
 
 @dataclass
@@ -68,7 +66,6 @@ class OneoffRow:
     start: int
     end: int
     title: str
-    is_sub: bool  # サブタスクとして記録した単発作業か
 
     @property
     def minutes(self) -> int:
@@ -118,11 +115,7 @@ class WeeklyReport:
 
     @property
     def oneoff_main_total(self) -> int:
-        return sum(o.minutes for o in self.oneoffs if not o.is_sub)
-
-    @property
-    def oneoff_sub_total(self) -> int:
-        return sum(o.minutes for o in self.oneoffs if o.is_sub)
+        return sum(o.minutes for o in self.oneoffs)
 
     @property
     def filename(self) -> str:
@@ -158,7 +151,7 @@ def build_report(tasks: list[Task], worklogs: list[Worklog], note: WeeklyNote | 
                  category_colors: Mapping[str, str] | None = None) -> WeeklyReport:
     """週報の内容を集計する。
 
-    対象タスク: 対象週に作業バー（メインまたはサブ）があるタスク、対象週に進捗率が変わったタスク、
+    対象タスク: 対象週に作業バーがあるタスク、対象週に進捗率が変わったタスク、
     対象週に完了したタスク（完了日が対象週内）。
     """
     week_start = tu.week_start(week_start)
@@ -166,24 +159,23 @@ def build_report(tasks: list[Task], worklogs: list[Worklog], note: WeeklyNote | 
     in_week = ag.filter_period(worklogs, week_start, week_end)
     until_end = [w for w in worklogs if w.date <= week_end]
     main_w = ag.minutes_by_task(in_week)
-    sub_w = ag.sub_minutes_by_task(in_week)
     main_total = ag.minutes_by_task(until_end)
 
     rows = []
     routines = []
     for t in tasks:
         if not t.is_work:  # 日常・定期タスクは時間だけを別の表に
-            if t.id in main_w or t.id in sub_w:
+            if t.id in main_w:
                 routines.append(RoutineRow(t.id, t.task_type, t.name, _folder_text(t),
-                                           main_w.get(t.id, 0), sub_w.get(t.id, 0)))
+                                           main_w.get(t.id, 0)))
             continue
         progress_changed = any(week_start <= e.date <= week_end for e in t.history)
         done_in_week = t.done_date is not None and week_start <= t.done_date <= week_end
-        if not (t.id in main_w or t.id in sub_w or progress_changed or done_in_week):
+        if not (t.id in main_w or progress_changed or done_in_week):
             continue
         rows.append(TaskRow(
             task_id=t.id, category=_folder_text(t), name=t.name, status=t.status,
-            week_main=main_w.get(t.id, 0), week_sub=sub_w.get(t.id, 0), total_main=main_total.get(t.id, 0),
+            week_main=main_w.get(t.id, 0), total_main=main_total.get(t.id, 0),
             progress_start=ag.progress_on(t, week_start - _dt.timedelta(days=1)),
             progress_end=ag.progress_on(t, week_end) if t.history else t.progress,
             planned_end=t.planned_end, deadline=t.deadline))
@@ -193,10 +185,7 @@ def build_report(tasks: list[Task], worklogs: list[Worklog], note: WeeklyNote | 
     oneoffs = []
     for w in sorted(in_week, key=lambda w: (w.date, w.start, w.id)):
         if w.kind == KIND_ONEOFF:
-            oneoffs.append(OneoffRow(w.date, w.start, w.end, w.title, False))
-        for s in w.subs:
-            if s.kind == KIND_ONEOFF:
-                oneoffs.append(OneoffRow(w.date, w.start, w.end, s.title, True))
+            oneoffs.append(OneoffRow(w.date, w.start, w.end, w.title))
 
     summaries = ag.daily_summary(worklogs, tasks, week_start, week_end)
     order = ag.category_order(tasks, categories)
@@ -234,8 +223,6 @@ def report_text(rep: WeeklyReport) -> str:
         out.append("（なし）")
     for r in rep.rows:
         parts = [f"今週 {tu.format_hours(r.week_main)}"]
-        if r.week_sub:
-            parts.append(f"サブ {tu.format_hours(r.week_sub)}")
         parts.append(f"累計 {tu.format_hours(r.total_main)}")
         parts.append(f"進捗 {_progress_label(r)}")
         if r.planned_end:
@@ -247,20 +234,15 @@ def report_text(rep: WeeklyReport) -> str:
         out.append("")
         out.append("■日常・定期の作業")
         for r in rep.routines:
-            sub = f"／サブ {tu.format_hours(r.week_sub)}" if r.week_sub else ""
-            out.append(f"・[{r.task_type}] {r.name}　今週 {tu.format_hours(r.week_main)}{sub}")
+            out.append(f"・[{r.task_type}] {r.name}　今週 {tu.format_hours(r.week_main)}")
     out.append("")
     out.append("■単発作業")
     if not rep.oneoffs:
         out.append("（なし）")
     for o in rep.oneoffs:
-        sub = "（サブ）" if o.is_sub else ""
-        out.append(f"・{_date_label(o.date)} {tu.format_hhmm(o.start)}〜{tu.format_hhmm(o.end)} {o.title}{sub}")
+        out.append(f"・{_date_label(o.date)} {tu.format_hhmm(o.start)}〜{tu.format_hhmm(o.end)} {o.title}")
     if rep.oneoffs:
-        total = f"合計 {tu.format_hours(rep.oneoff_main_total)}"
-        if rep.oneoff_sub_total:
-            total += f"（サブとして記録した分 {tu.format_hours(rep.oneoff_sub_total)} は含まない）"
-        out.append(total)
+        out.append(f"合計 {tu.format_hours(rep.oneoff_main_total)}")
     out.append("")
     out.append("■来週の予定")
     out.append(rep.next_week or "（なし）")
@@ -273,7 +255,7 @@ def report_text(rep: WeeklyReport) -> str:
 # --- Excel 出力 -----------------------------------------------------------------
 FONT_NAME = "Meiryo UI"
 HOURS_FORMAT = '0.0#"h"'
-COLUMN_WIDTHS = {"A": 13, "B": 34, "C": 10, "D": 10, "E": 10, "F": 10, "G": 15, "H": 11, "I": 11}
+COLUMN_WIDTHS = {"A": 14, "B": 38, "C": 10, "D": 10, "E": 10, "F": 15, "G": 11, "H": 11}
 LINE_HEIGHT = 15  # 1行の高さ（ポイント）
 
 
@@ -285,7 +267,7 @@ def _text_width(text: str) -> float:
 def _line_count(text: str, col_width: float) -> int:
     usable = max(1.0, col_width - 1.0)
     return sum(max(1, -(-int(_text_width(line) + 0.999) // int(usable))) for line in (text or " ").split("\n"))
-TABLE_HEADER = ["カテゴリ", "タスク名", "ステータス", "今週の時間(h)", "今週のサブ時間(h)", "累計時間(h)",
+TABLE_HEADER = ["カテゴリ", "タスク名", "ステータス", "今週の時間(h)", "累計時間(h)",
                 "進捗率（週初→週末）", "完了予定日", "期限"]
 
 
@@ -331,7 +313,7 @@ def write_xlsx(rep: WeeklyReport, path: str | Path) -> Path:
 
     def section(row, title):
         put(row, 1, title, Font(name=FONT_NAME, size=11, bold=True))
-        for col in range(1, 10):
+        for col in range(1, 9):
             ws.cell(row=row, column=col).border = section_border
         return row + 1
 
@@ -377,13 +359,12 @@ def write_xlsx(rep: WeeklyReport, path: str | Path) -> Path:
         put(row, 2, r.name, align=wrap, border=box)
         put(row, 3, r.status, align=Alignment(horizontal="center", vertical="top"), border=box)
         put(row, 4, _hours(r.week_main), fmt=HOURS_FORMAT, border=box, align=Alignment(vertical="top"))
-        put(row, 5, _hours(r.week_sub), fmt=HOURS_FORMAT, border=box, align=Alignment(vertical="top"))
-        put(row, 6, _hours(r.total_main), fmt=HOURS_FORMAT, border=box, align=Alignment(vertical="top"))
+        put(row, 5, _hours(r.total_main), fmt=HOURS_FORMAT, border=box, align=Alignment(vertical="top"))
         # 値は週末の進捗率（数値）。週初の値は表示形式に入れ、セル内の横棒（データバー）は週末の値で描く。
-        put(row, 7, r.progress_end, fmt=f'"{r.progress_start}%→"0"%"', border=box,
+        put(row, 6, r.progress_end, fmt=f'"{r.progress_start}%→"0"%"', border=box,
             align=Alignment(horizontal="right", vertical="top"))
-        put(row, 8, r.planned_end, fmt="yyyy/mm/dd", border=box, align=Alignment(vertical="top"))
-        put(row, 9, r.deadline, fmt="yyyy/mm/dd", border=box, align=Alignment(vertical="top"))
+        put(row, 7, r.planned_end, fmt="yyyy/mm/dd", border=box, align=Alignment(vertical="top"))
+        put(row, 8, r.deadline, fmt="yyyy/mm/dd", border=box, align=Alignment(vertical="top"))
         # 折り返す行は高さを明示する（表示ソフトによって後の図の位置がずれないように）
         lines = max(_line_count(r.name, COLUMN_WIDTHS["B"]), _line_count(r.category, COLUMN_WIDTHS["A"]))
         ws.row_dimensions[row].height = lines * LINE_HEIGHT + 3
@@ -391,7 +372,7 @@ def write_xlsx(rep: WeeklyReport, path: str | Path) -> Path:
     last_data = row - 1
     if rep.rows:
         ws.conditional_formatting.add(
-            f"G{first_data}:G{last_data}",
+            f"F{first_data}:F{last_data}",
             DataBarRule(start_type="num", start_value=0, end_type="num", end_value=100, color="7FB2E5"))
     else:
         put(row, 1, "（なし）", muted)
@@ -402,7 +383,7 @@ def write_xlsx(rep: WeeklyReport, path: str | Path) -> Path:
     # 3'. 日常・定期の作業（業務タスクとは別の表）
     if rep.routines:
         row = section(row + 1, "日常・定期の作業")
-        header_row(row, ["種類", "タスク名", "今週の時間(h)", "今週のサブ時間(h)"], cols=[1, 2, 4, 5])
+        header_row(row, ["種類", "タスク名", "今週の時間(h)"], cols=[1, 2, 4])
         ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
         row += 1
         for r in rep.routines:
@@ -410,12 +391,11 @@ def write_xlsx(rep: WeeklyReport, path: str | Path) -> Path:
             ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
             put(row, 2, r.name, border=box)
             put(row, 4, _hours(r.week_main), fmt=HOURS_FORMAT, border=box)
-            put(row, 5, _hours(r.week_sub), fmt=HOURS_FORMAT, border=box)
             row += 1
 
     # 4. 単発作業
     row = section(row + 1, "単発作業")
-    header_row(row, ["日付", "時間帯", "タイトル", "区分", "時間(h)"], cols=[1, 2, 3, 7, 8])
+    header_row(row, ["日付", "時間帯", "タイトル", "時間(h)"], cols=[1, 2, 3, 7])
     ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=6)
     row += 1
     for o in rep.oneoffs:
@@ -423,17 +403,13 @@ def write_xlsx(rep: WeeklyReport, path: str | Path) -> Path:
         put(row, 2, f"{tu.format_hhmm(o.start)}〜{tu.format_hhmm(o.end)}", border=box)
         ws.merge_cells(start_row=row, start_column=3, end_row=row, end_column=6)
         put(row, 3, o.title, border=box)
-        put(row, 7, "サブ" if o.is_sub else "メイン", border=box, align=Alignment(horizontal="center"))
-        put(row, 8, _hours(o.minutes), fmt=HOURS_FORMAT, border=box)
+        put(row, 7, _hours(o.minutes), fmt=HOURS_FORMAT, border=box)
         row += 1
     if not rep.oneoffs:
         put(row, 1, "（なし）", muted)
         row += 1
-    put(row, 7, "合計", bold, align=Alignment(horizontal="center"))
-    put(row, 8, _hours(rep.oneoff_main_total), bold, HOURS_FORMAT)
-    if rep.oneoff_sub_total:
-        put(row, 2, f"合計はメインの単発作業のみ（サブとして記録した分 {tu.format_hours(rep.oneoff_sub_total)} は含まない）",
-            muted)
+    put(row, 6, "合計", bold, align=Alignment(horizontal="center"))
+    put(row, 7, _hours(rep.oneoff_main_total), bold, HOURS_FORMAT)
     row += 1
 
     # 5. 日別の時間（表＋カテゴリ別の積み上げ棒グラフ）
@@ -468,7 +444,7 @@ def write_xlsx(rep: WeeklyReport, path: str | Path) -> Path:
             if c == ag.ONEOFF_LABEL:
                 color = colors.ONEOFF_COLOR
             else:
-                color = rep.category_colors.get(c, colors.UNCATEGORIZED_COLOR)
+                color = colors.readable(rep.category_colors.get(c, colors.UNCATEGORIZED_COLOR))
             s.graphicalProperties.solidFill = color.lstrip("#").upper()
             s.graphicalProperties.line.noFill = True
         ws.add_chart(chart, f"A{row + 1}")
@@ -480,7 +456,7 @@ def write_xlsx(rep: WeeklyReport, path: str | Path) -> Path:
         if note:
             put(row, 1, note, muted)
             row += 1
-        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=9)
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=8)
         put(row, 1, text or "（なし）", align=wrap)
         lines = _line_count(text or " ", sum(COLUMN_WIDTHS.values()))
         ws.row_dimensions[row].height = max(18, lines * LINE_HEIGHT + 4)

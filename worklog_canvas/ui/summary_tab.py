@@ -113,9 +113,9 @@ class SummaryPage(QWidget):
         self.task_chart = TaskBarChart()
         self.cat_table = QTableWidget(0, 3)
         self.cat_table.setHorizontalHeaderLabels(["カテゴリ", "時間", "割合"])
-        self.progress_table = QTableWidget(0, 8)
+        self.progress_table = QTableWidget(0, 7)
         self.progress_table.setHorizontalHeaderLabels(
-            ["タスク", "カテゴリ", "ステータス", "進捗率", "実績時間", "サブ時間", "完了予定日", "残り日数"])
+            ["タスク", "カテゴリ", "ステータス", "進捗率", "実績時間", "完了予定日", "残り日数"])
         for t in (self.cat_table, self.progress_table):
             t.setEditTriggers(QAbstractItemView.NoEditTriggers)
             t.setSelectionMode(QAbstractItemView.NoSelection)
@@ -218,7 +218,7 @@ class SummaryPage(QWidget):
     def _color(self, category: str) -> str:
         if category == ag.ONEOFF_LABEL:
             return colors.ONEOFF_COLOR
-        return self.state.category_colors.get(category, colors.UNCATEGORIZED_COLOR)
+        return self.state.category_color(category)
 
     def refresh(self) -> None:
         self._dirty = False
@@ -234,10 +234,9 @@ class SummaryPage(QWidget):
         self.period_box.setVisible(not summary.is_empty)
         self.empty_label.setVisible(summary.is_empty)
         if not summary.is_empty:
-            sub_total = sum(summary.sub_by_task.values()) + summary.sub_oneoff
             self.summary_line.setText(
                 f"稼働時間 {tu.format_hours(summary.working)}　／　単発作業 {tu.format_hours(summary.oneoff)}"
-                f"　／　サブ時間（参考） {tu.format_hours(sub_total)}　／　作業バー {summary.count} 件")
+                f"　／　作業バー {summary.count} 件")
             self._fill_daily(repo, tasks, tasks_by_id, start, end)
             self._fill_task_chart(summary, tasks_by_id)
             self._fill_categories(summary)
@@ -262,10 +261,10 @@ class SummaryPage(QWidget):
         rows = []
         for key, m in summary.task_ranking():
             if key == ag.ONEOFF_LABEL:
-                rows.append((ag.ONEOFF_LABEL, m, colors.ONEOFF_COLOR, summary.sub_oneoff))
+                rows.append((ag.ONEOFF_LABEL, m, colors.readable(colors.ONEOFF_COLOR), 0))
             else:
                 t = tasks_by_id.get(key)
-                rows.append((t.name if t else key, m, self.state.task_color(t), summary.sub_by_task.get(key, 0)))
+                rows.append((t.name if t else key, m, self.state.task_color(t), 0))
         self.task_chart.set_data(rows)
 
     def _fill_categories(self, summary) -> None:
@@ -303,13 +302,12 @@ class SummaryPage(QWidget):
             t.setItem(r, 2, QTableWidgetItem(task.status))
             t.setCellWidget(r, 3, ProgressMeter(task.progress, self.state.task_color(task)))
             t.setItem(r, 4, self._num(tu.format_hours(row.actual)))
-            t.setItem(r, 5, self._num(tu.format_hours(row.sub) if row.sub else "—"))
-            t.setItem(r, 6, QTableWidgetItem(task.planned_end.isoformat() if task.planned_end else "—"))
+            t.setItem(r, 5, QTableWidgetItem(task.planned_end.isoformat() if task.planned_end else "—"))
             rem, red = remaining_text(row)
             it = QTableWidgetItem(rem)
             if red:
                 it.setForeground(RED)
-            t.setItem(r, 7, it)
+            t.setItem(r, 6, it)
         _fit_table_height(t)
 
     @staticmethod

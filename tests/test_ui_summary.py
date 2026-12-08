@@ -120,10 +120,10 @@ def test_f04_progress_table(win, qapp):
     r = rows["次世代基板：マイコンのバッテリ読み取り精度の検証・評価"]
     assert t.horizontalHeaderItem(4).text() == "実績時間"
     assert t.item(r, 4).text() == "24.75h"
-    assert t.item(r, 7).text() == "あと 8 日"
+    assert t.item(r, 6).text() == "あと 8 日"
     assert t.cellWidget(r, 3).value == 40
-    r = rows["IC微小電流測定用の治具作成（INA226＋Arduinoのプログラム）"]
-    assert t.item(r, 5).text() == "2.5h"  # サブ時間の累計
+    headers = [t.horizontalHeaderItem(i).text() for i in range(t.columnCount())]
+    assert "サブ時間" not in headers  # サブタスクの機能は廃止（v0.17）
     assert "チャージャIC：10時間充電停止の確認" in rows  # 完了だが期間内に作業バーあり
     assert "試作基板の部品手配" not in rows  # 完了で期間内に作業バーなし
 

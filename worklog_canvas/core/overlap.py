@@ -1,13 +1,13 @@
 """作業バーの重なり判定（F-02）。
 
-作業バー同士は重ねられない。並行作業はサブタスクで記録する。
+作業バー同士は重ねられない。
 区間は半開区間 [start, end) として扱う。10:00〜12:00 と 12:00〜13:00 は重ならない（接する配置は可）。
 """
 from __future__ import annotations
 
 from typing import Hashable, Iterable
 
-OVERLAP_MESSAGE = "この時間帯にはすでに作業バーがあります。並行作業はサブタスクとして追加してください"
+OVERLAP_MESSAGE = "この時間帯にはすでに作業バーがあります"
 
 
 class OverlapError(ValueError):

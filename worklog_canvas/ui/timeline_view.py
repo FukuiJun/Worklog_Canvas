@@ -18,7 +18,7 @@ from ..core import applog
 from ..core import ics
 from ..core import timeline as tl
 from ..core import timeutil as tu
-from ..core.models import KIND_ONEOFF, KIND_TASK, SubItem, ValidationError, Worklog, category_label
+from ..core.models import KIND_ONEOFF, KIND_TASK, ValidationError, Worklog, category_label
 from ..core.overlap import OVERLAP_MESSAGE, OverlapError, find_overlaps
 from .entry_popup import EntryPopup
 from .month_view import MonthView
@@ -33,7 +33,6 @@ GUTTER = 52  # 時刻ラベルの幅
 MIN_HOUR_PX = 40
 EDGE_PX = 6  # 上端・下端の伸縮つまみの高さ
 DRAG_THRESHOLD = 4
-SUB_STRIP_W = 6
 APPT_COLOR = QColor(92, 107, 192)  # 予定バー（斜線模様の半透明）
 APPT_STRIP_W = 5  # 作業バーの上にも見える、予定の目印（列の左端）
 log = applog.get()
@@ -68,14 +67,7 @@ def paint_bar(p: QPainter, r: QRectF, w: Worklog, tasks, state: AppState, font: 
     p.setPen(pen)
     p.setBrush(fill)
     p.drawRoundedRect(r, theme.RADIUS_BAR, theme.RADIUS_BAR)
-    # サブタスクの色（右端の小さな丸い帯）
     p.setPen(Qt.NoPen)
-    for k, s in enumerate(w.subs):
-        sx = r.right() - 5 - (k + 1) * (SUB_STRIP_W + 2)
-        if sx <= r.left() + 24 or r.height() < 12:
-            break
-        p.setBrush(QColor(state.sub_color(s.kind, s.task_id, tasks)))
-        p.drawRoundedRect(QRectF(sx, r.top() + 5, SUB_STRIP_W, r.height() - 10), 3, 3)
     if faded:
         return
     # カテゴリの点
@@ -87,7 +79,7 @@ def paint_bar(p: QPainter, r: QRectF, w: Worklog, tasks, state: AppState, font: 
     p.drawEllipse(QRectF(r.left() + 7, dot_y, dot, dot))
     # 文字
     left_pad = 7 + dot + 5
-    text_w = r.width() - left_pad - 6 - len(w.subs) * (SUB_STRIP_W + 2)
+    text_w = r.width() - left_pad - 6
     if text_w < 12 or r.height() < 10:
         return
     p.setPen(QColor(theme.TEXT))
@@ -98,20 +90,14 @@ def paint_bar(p: QPainter, r: QRectF, w: Worklog, tasks, state: AppState, font: 
     dur = tu.format_hours(w.duration)
     lines.append((f"{name}", True))
     lines.append((f"{dur}  {tu.format_hhmm(w.start)}〜{tu.format_hhmm(w.end)}", False))
-    for sub in tl.sub_labels(w, tasks):
-        lines.append((f"＋ {sub}", False))
     y = r.top() + 2
     bold = QFont(p.font())
     bold.setBold(True)
     if r.height() < lh * 2 + 4:  # 低いバーは1行にまとめる
-        one = f"{name} {dur}" + (f"（＋{len(w.subs)}）" if w.subs else "")
+        one = f"{name} {dur}"
         p.drawText(QRectF(r.left() + left_pad, r.top(), text_w, r.height()), Qt.AlignVCenter | Qt.AlignLeft,
                    fm.elidedText(one, Qt.ElideRight, int(text_w)))
         return
-    fit = int((r.height() - 2) // lh)
-    if len(lines) > fit >= 3:  # 入りきらないサブタスクは件数で示す
-        hidden = len(lines) - (fit - 1)
-        lines = lines[:fit - 1] + [(f"＋ 他 {hidden} 件", False)]
     for text, is_bold in lines:
         if y + lh > r.bottom():
             break
@@ -488,7 +474,7 @@ class TimelineCanvas(QWidget):
         self.update()
         popup = EntryPopup(self.state.repo.tasks, self.state.task_color, s, e, self)
         popup.move(self._popup_pos(global_pos, popup.sizeHint()))
-        if popup.exec() and popup.result_value:
+        if popup.run() and popup.result_value:
             r = popup.result_value
             w = Worklog("", date, s, e, kind=r.kind, task_id=r.task_id, title=r.title)
             if self._run(self.state.editor.add, w, "作成"):
@@ -770,10 +756,7 @@ class TimelineCanvas(QWidget):
 
     def drop_task(self, task_id: str, date: _dt.date | None, res) -> None:
         if isinstance(res, tl.DropOnBar):
-            w = self.state.repo.get_worklog(res.worklog_id)
-            new = tl.with_sub(w, SubItem(KIND_TASK, task_id=task_id))
-            if self._run(self.state.editor.update, new, "サブタスクを追加"):
-                self.selected_id = w.id
+            self._error("作業バーの上には置けません。空き時間へドラッグしてください")
         elif isinstance(res, tl.DropCreate):
             w = Worklog("", date, res.start, res.end, kind=KIND_TASK, task_id=task_id)
             if self._run(self.state.editor.add, w, "作成"):
@@ -914,8 +897,7 @@ class TaskPanel(QListWidget):
             item.setData(Qt.UserRole, t.id)
             due = f"　完了予定 {t.planned_end:%m/%d}" if t.planned_end else ""
             item.setToolTip(f"{t.id}　{category_label(t.category_path) or '（カテゴリなし）'}　{t.status}　{t.progress}%{due}\n"
-                            "タイムラインの空き時間へドラッグすると1時間の作業バーを作成、"
-                            "作業バーの上へドラッグするとサブタスクに追加")
+                            "タイムラインの空き時間へドラッグすると1時間の作業バーを作成")
             self.addItem(item)
 
     def mimeTypes(self):
