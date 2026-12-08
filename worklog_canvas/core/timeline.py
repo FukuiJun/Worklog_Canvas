@@ -75,7 +75,7 @@ def resolve_drop(day_worklogs: Sequence[Worklog], minutes: float,
                  default: int = DROP_DEFAULT_MINUTES) -> DropOnBar | DropCreate | None:
     """ドロップ位置（分、吸着前）から動作を決める。
 
-    - 既存の作業バーの上 → そのバーのサブタスクに追加（Q-11）
+    - 既存の作業バーの上 → 受け付けない（v0.17でサブタスクを廃止。画面でメッセージを出す）
     - 空き領域 → ドロップ位置から default 分。後ろのバーまで足りなければその手前まで（Q-12）
     - 15分未満しか空いていなければ None
     """

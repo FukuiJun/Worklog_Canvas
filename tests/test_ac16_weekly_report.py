@@ -15,16 +15,17 @@ D = dt.date
 WEEK = D(2026, 11, 9)
 TODAY = D(2026, 11, 13)
 
-# (カテゴリ, タスク名, ステータス, 今週h, 今週サブh, 累計h, 週初%, 週末%, 完了予定日, 期限)
+# (カテゴリ, タスク名, ステータス, 今週h, 累計h, 週初%, 週末%, 完了予定日, 期限)
+# サブタスクの機能は廃止（v0.17）。サンプルデータに残っているサブタスクは週報に出さない。
 EXPECTED_ROWS = [
-    ("チャージャIC", "チャージャIC：10時間充電停止の確認", "完了", 2.0, 3.0, 4.5, 80, 100, None, None),
-    ("次世代基板", "次世代基板：マイコンのバッテリ読み取り精度の検証・評価", "進行中", 13.0, 0.0, 24.75, 30, 40,
+    ("チャージャIC", "チャージャIC：10時間充電停止の確認", "完了", 2.0, 4.5, 80, 100, None, None),
+    ("次世代基板", "次世代基板：マイコンのバッテリ読み取り精度の検証・評価", "進行中", 13.0, 24.75, 30, 40,
      D(2026, 11, 20), D(2026, 11, 30)),
-    ("治具", "IC微小電流測定用の治具作成（INA226＋Arduinoのプログラム）", "進行中", 10.25, 1.5, 15.25, 40, 60,
+    ("治具", "IC微小電流測定用の治具作成（INA226＋Arduinoのプログラム）", "進行中", 10.25, 15.25, 40, 60,
      D(2026, 11, 20), None),
-    ("次世代基板", "次世代基板：回路図レビュー指摘の反映", "進行中", 3.0, 2.0, 7.5, 50, 70,
+    ("次世代基板", "次世代基板：回路図レビュー指摘の反映", "進行中", 3.0, 7.5, 50, 70,
      D(2026, 11, 13), D(2026, 11, 18)),
-    ("文書", "評価手順書の改訂", "保留", 4.0, 0.0, 4.0, 0, 20, None, None),
+    ("文書", "評価手順書の改訂", "保留", 4.0, 4.0, 0, 20, None, None),
 ]
 
 
@@ -49,15 +50,15 @@ def test_ac16_task_table_read_back(sample_folder, tmp_path):
     ws = openpyxl.load_workbook(path).active
 
     head = _find(ws, "カテゴリ")
-    assert [ws.cell(head, c).value for c in range(1, 10)] == wr.TABLE_HEADER
+    assert [ws.cell(head, c).value for c in range(1, 9)] == wr.TABLE_HEADER
+    assert "今週のサブ時間(h)" not in wr.TABLE_HEADER
     got = []
     r = head + 1
     while ws.cell(r, 2).value:
-        c = [ws.cell(r, i) for i in range(1, 10)]
-        start = int(c[6].number_format.split("%")[0].strip('"'))  # 週初は表示形式に入っている
-        dates = [x.value.date() if x.value else None for x in c[7:9]]
-        got.append((c[0].value, c[1].value, c[2].value, c[3].value, c[4].value, c[5].value, start, c[6].value,
-                    *dates))
+        c = [ws.cell(r, i) for i in range(1, 9)]
+        start = int(c[5].number_format.split("%")[0].strip('"'))  # 週初は表示形式に入っている
+        dates = [x.value.date() if x.value else None for x in c[6:8]]
+        got.append((c[0].value, c[1].value, c[2].value, c[3].value, c[4].value, start, c[5].value, *dates))
         r += 1
     assert len(got) == 5  # 行数
     assert got == EXPECTED_ROWS  # 並び順と各セルの値
@@ -75,21 +76,19 @@ def test_ac16_other_sections(sample_folder, tmp_path):
     assert ws["H2"].value == "2026/11/13"
     r = _find(ws, "稼働時間の合計")
     assert (ws.cell(r, 2).value, ws.cell(r, 5).value, ws.cell(r, 8).value) == (36.25, 1, 3)
-    # 単発作業（時系列、メイン合計 4.0h）
+    # 単発作業（時系列、合計 4.0h。サブタスクとして残っている単発作業は出さない）
     r = _find(ws, "日付") + 1
     oneoffs = []
     while ws.cell(r, 1).value and ws.cell(r, 1).value.startswith("11/"):
         oneoffs.append((ws.cell(r, 1).value, ws.cell(r, 2).value, ws.cell(r, 3).value, ws.cell(r, 7).value))
         r += 1
     assert oneoffs == [
-        ("11/09(月)", "09:00〜09:30", "朝会", "メイン"),
-        ("11/09(月)", "13:00〜14:30", "会議", "サブ"),
-        ("11/10(火)", "10:00〜11:30", "打合せ", "サブ"),
-        ("11/11(水)", "15:30〜17:30", "製造応援", "メイン"),
-        ("11/12(木)", "09:00〜09:30", "朝会", "メイン"),
-        ("11/13(金)", "13:00〜14:00", "会議", "メイン"),
+        ("11/09(月)", "09:00〜09:30", "朝会", 0.5),
+        ("11/11(水)", "15:30〜17:30", "製造応援", 2.0),
+        ("11/12(木)", "09:00〜09:30", "朝会", 0.5),
+        ("11/13(金)", "13:00〜14:00", "会議", 1.0),
     ]
-    assert (ws.cell(r, 7).value, ws.cell(r, 8).value) == ("合計", 4.0)
+    assert (ws.cell(r, 6).value, ws.cell(r, 7).value) == ("合計", 4.0)
     # 日別の時間
     r = _find(ws, "稼働時間(h)", col=2) + 1
     assert [ws.cell(r + i, 2).value for i in range(7)] == [8.0, 7.0, 7.5, 6.75, 7.0, 0, 0]
@@ -120,10 +119,10 @@ def test_text_copy_has_sections_3_4_6_7(sample_folder):
     text = wr.report_text(_report(sample_folder, note))
     lines = text.splitlines()
     assert lines[0] == "■タスク実績（2026/11/09〜11/15）"
-    assert lines[1] == "・[完了] チャージャIC：10時間充電停止の確認（チャージャIC）　今週 2.0h／サブ 3.0h／累計 4.5h／進捗 80%→100%"
+    assert lines[1] == "・[完了] チャージャIC：10時間充電停止の確認（チャージャIC）　今週 2.0h／累計 4.5h／進捗 80%→100%"
     assert "■単発作業" in lines and "■来週の予定" in lines and "■所感・課題" in lines
-    assert "・11/09(月) 13:00〜14:30 会議（サブ）" in lines
-    assert "合計 4.0h（サブとして記録した分 3.0h は含まない）" in lines
+    assert "・11/09(月) 13:00〜14:30 会議" not in lines  # サブタスクだった単発作業は出さない
+    assert "合計 4.0h" in lines and "サブ" not in text
     assert lines[lines.index("■来週の予定") + 1] == "来週です"
     assert lines[lines.index("■所感・課題") + 1] == "所感です"
     assert "■サマリー" not in text and "日別" not in text  # 1・2・5は含めない

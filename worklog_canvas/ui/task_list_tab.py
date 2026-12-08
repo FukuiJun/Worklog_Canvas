@@ -256,7 +256,7 @@ class TaskListTab(QWidget):
             act = SortItem(tu.format_hours(minutes) if minutes else "")
             act.setData(Qt.UserRole, minutes)
             act.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            act.setToolTip("作業バーで記録したメイン時間の累計（サブ時間は含まない）")
+            act.setToolTip("作業バーで記録した時間の累計")
             cells.append(act)
             prog = SortItem("" if t.is_work else "—")
             prog.setData(Qt.UserRole, t.progress if t.is_work else -1)

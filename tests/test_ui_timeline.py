@@ -125,18 +125,16 @@ def test_popup_filter_then_click_candidate(win):
     assert win.state.repo.worklogs[0].task_id == "T-0002"
 
 
-def test_ac07_drop_task_on_bar_adds_subtask(win):
+def test_drop_task_on_bar_is_refused(win):
+    """サブタスクの機能は廃止（v0.17）。作業バーの上へのドロップは受け付けず、メッセージを出す。"""
     c = win.timeline.canvas
     w = win.state.editor.add(Worklog("", MONDAY, h("10:00"), h("12:00"), task_id="T-0001"))
     date, res = c._drop_info(_pt(c, 0, h("11:00")))
     assert res == tl.DropOnBar(w.id)
     c.drop_task("T-0002", date, res)
     got = win.state.repo.get_worklog(w.id)
-    assert [s.task_id for s in got.subs] == ["T-0002"]
-    assert tl.sub_labels(got, win.state.tasks_by_id()) == ["回路図レビュー"]
-    c.drop_task("T-0001", date, res)  # メインと同じタスクは拒否
-    assert len(win.state.repo.get_worklog(w.id).subs) == 1
-    assert "同じタスク" in win.message.text()
+    assert got.subs == [] and len(win.state.repo.worklogs) == 1
+    assert "空き時間" in win.message.text()
 
 
 def test_drop_on_empty_creates_one_hour(win):
