@@ -468,7 +468,7 @@ def write_xlsx(rep: WeeklyReport, path: str | Path) -> Path:
             if c == ag.ONEOFF_LABEL:
                 color = colors.ONEOFF_COLOR
             else:
-                color = rep.category_colors.get(c, colors.UNCATEGORIZED_COLOR)
+                color = colors.readable(rep.category_colors.get(c, colors.UNCATEGORIZED_COLOR))
             s.graphicalProperties.solidFill = color.lstrip("#").upper()
             s.graphicalProperties.line.noFill = True
         ws.add_chart(chart, f"A{row + 1}")

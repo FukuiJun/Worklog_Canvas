@@ -63,6 +63,12 @@ def _no_blocking_dialogs(monkeypatch, request):
         return QColor()
     monkeypatch.setattr(QInputDialog, "getText", fake_text)
     monkeypatch.setattr(QColorDialog, "getColor", fake_color)
+
+    def fake_picker(*args, **kwargs):
+        shown.append("ColorPickerDialog")
+        return None
+    from worklog_canvas.ui.widgets import ColorPickerDialog
+    monkeypatch.setattr(ColorPickerDialog, "get_color", staticmethod(fake_picker))
     yield
     if shown:
         pytest.fail("想定外のメッセージボックスが表示されました: " + " / ".join(shown))

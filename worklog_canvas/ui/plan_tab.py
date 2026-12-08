@@ -182,7 +182,7 @@ class GanttView(QWidget):
         return self.rows[i] if 0 <= i < len(self.rows) else None
 
     def color_of(self, category: str) -> QColor:
-        return QColor(self.state.category_colors.get(category, UNCATEGORIZED_COLOR) if category
+        return QColor(self.state.category_color(category) if category
                       else UNCATEGORIZED_COLOR)
 
     def bar_rect(self, span, y: float, height: float) -> QRectF | None:

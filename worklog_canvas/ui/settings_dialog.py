@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog,
+    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -14,7 +13,7 @@ from ..core.models import MAX_CATEGORY_DEPTH, ValidationError, category_label
 from ..core.repository import CategoryInUseError
 from .state import AppState
 from .task_dialog import BranchDialog
-from .widgets import color_icon, error_label, iter_categories, show_error
+from .widgets import ColorPickerDialog, color_icon, error_label, iter_categories, show_error
 
 
 class SettingsDialog(QDialog):
@@ -124,7 +123,7 @@ class SettingsDialog(QDialog):
             item = QTreeWidgetItem([text])
             item.setData(0, Qt.UserRole, path)
             if depth == 0:
-                item.setIcon(0, color_icon(self.state.category_colors.get(path[0], "#6D4C41")))
+                item.setIcon(0, color_icon(self.state.category_color(path[0])))
                 self.cat_list.addTopLevelItem(item)
             else:
                 items[path[:-1]].addChild(item)
@@ -162,12 +161,12 @@ class SettingsDialog(QDialog):
             show_error(self.cat_err, "色を変えるカテゴリを選んでください")
             return
         name = sel[0]  # 枝を選んでいるときは、そのカテゴリの色
-        c = QColorDialog.getColor(QColor(self.state.category_colors.get(name, "#6D4C41")), self,
-                                  f"「{name}」の色を選ぶ")
-        if not c.isValid():
+        c = ColorPickerDialog.get_color(self.state.category_colors.get(name, "#6D4C41"), self,
+                                        f"「{name}」の色を選ぶ")
+        if not c:
             return
         try:
-            self.state.folder.set_category_color(name, c.name().upper())
+            self.state.folder.set_category_color(name, c)
         except (ValidationError, KeyError, OSError) as e:
             show_error(self.cat_err, str(e) if not isinstance(e, KeyError) else "カテゴリが見つかりません")
             return

@@ -84,7 +84,8 @@ def test_ac03_drag_creates_2h_bar_and_assigns_task(win):
     [w] = win.state.repo.worklogs
     assert (w.date, w.start, w.end, w.duration) == (MONDAY, h("10:00"), h("12:00"), 120)
     assert w.kind == KIND_TASK and w.task_id == "T-0001"  # 先頭の候補（進行中のタスク）
-    assert win.state.worklog_color(w) == "#F28E2B"
+    from worklog_canvas.core.colors import readable
+    assert win.state.worklog_color(w) == readable("#F28E2B")  # 表示ではカテゴリの色（淡すぎれば少し濃く）
 
 
 def test_ac04_resize_bottom_to_1207_snaps(win):

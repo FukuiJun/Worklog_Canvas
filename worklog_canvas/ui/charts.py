@@ -90,7 +90,7 @@ class DailyStackChart(_ChartBase):
         super().__init__(parent)
         self.setFixedHeight(260)
         self.stacks: list[ag.DayStack] = []
-        self.color_of = lambda seg: "#9E9E9E"
+        self.color_of = lambda seg: "#8A8A8A"
         self.label_of = lambda seg: seg.key
 
     def set_data(self, stacks, color_of, label_of) -> None:

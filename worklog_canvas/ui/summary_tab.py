@@ -218,7 +218,7 @@ class SummaryPage(QWidget):
     def _color(self, category: str) -> str:
         if category == ag.ONEOFF_LABEL:
             return colors.ONEOFF_COLOR
-        return self.state.category_colors.get(category, colors.UNCATEGORIZED_COLOR)
+        return self.state.category_color(category)
 
     def refresh(self) -> None:
         self._dirty = False
