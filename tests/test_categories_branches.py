@@ -203,7 +203,6 @@ def test_category_picker_branches_out(win):
     dlg = _dialog(win)
     p = dlg.category_picker
     assert _levels(p) == [("（なし）", ["（なし）", "設計", "試験"])]  # 最初はカテゴリだけ
-    assert not dlg.btn_branch.isEnabled()  # カテゴリを選ぶまで枝は足せない
     p.combos[0].setCurrentIndex(p.combos[0].findData("設計"))
     assert _levels(p) == [("設計", ["（なし）", "設計", "試験"]), ("（枝なし）", ["（枝なし）", "回路", "基板"])]
     p.combos[1].setCurrentIndex(p.combos[1].findData("回路"))
@@ -226,35 +225,30 @@ def test_category_picker_branches_out(win):
     assert dlg2.category_picker.path() == ("消えた", "枝")
 
 
-def test_add_branch_from_task_dialog(win, monkeypatch):
-    from PySide6.QtWidgets import QInputDialog
-    asked = []
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: asked.append(a[2]) or ("部品選定", True))
-    dlg = _dialog(win)
-    dlg.category_picker.set_path(("試験",))
-    assert dlg.btn_branch.isEnabled()
-    dlg._new_branch()
-    assert "「試験」の下" in asked[0]
-    assert dlg.category_picker.path() == ("試験", "部品選定")
-    assert _tree(win.state.folder)["試験"] == {"部品選定": {}}
-    win.state.folder.add_category_path(["設計", "回路", "評価", "温度"])
-    win.state.reload_categories()
-    dlg.category_picker.set_path(("設計", "回路", "評価", "温度"))
-    assert not dlg.btn_branch.isEnabled()  # 4段目の先には足せない
-
-
-def test_new_category_from_task_dialog(win, monkeypatch):
-    from worklog_canvas.ui import task_dialog
+def test_category_manager_from_task_dialog(win, monkeypatch):
+    """タスクの画面の「管理…」からカテゴリの管理を開き、「このカテゴリを使う」で選んだものを使う。"""
+    from worklog_canvas.ui import category_manager as cm
+    seen = []
 
     def fake_exec(self):
-        assert self.windowTitle() == "カテゴリの追加" and self.form.isRowVisible(self.color_btn)
-        self.name.setText("製品B")
-        self._save()
+        seen.append((self.selected(), self.btn_use.isVisible() or not self.btn_use.isHidden()))
+        self.state.folder.add_category_path(["試験", "部品選定"])
+        self.fill(("試験", "部品選定"))
+        self._use()
         return 1
-    monkeypatch.setattr(task_dialog.BranchDialog, "exec", fake_exec)
+    monkeypatch.setattr(cm.CategoryManagerDialog, "exec", fake_exec)
     dlg = _dialog(win)
-    dlg._new_category()
-    assert dlg.category_picker.path() == ("製品B",)
+    dlg.category_picker.set_path(("設計", "回路"))
+    dlg.open_category_manager()
+    assert seen == [(("設計", "回路"), True)]  # 今の選択を選んだ状態で開く
+    assert dlg.category_picker.path() == ("試験", "部品選定")
+
+    def close_only(self):
+        self.fill(("設計",))
+        return 0
+    monkeypatch.setattr(cm.CategoryManagerDialog, "exec", close_only)
+    dlg.open_category_manager()
+    assert dlg.category_picker.path() == ("試験", "部品選定")  # 閉じただけなら今の選択のまま
 
 
 def test_task_color_in_dialog(win, monkeypatch):
@@ -277,34 +271,20 @@ def test_task_color_in_dialog(win, monkeypatch):
     assert win.state.task_color(win.state.repo.get_task(t.id)) == "#2A78D6"  # カテゴリの色に戻る
 
 
-def test_folder_dialog_top_level_has_color(win):
-    from worklog_canvas.ui.task_dialog import BranchDialog
-    dlg = BranchDialog(win.state, (), win)
-    assert dlg.windowTitle() == "カテゴリの追加"
-    assert BranchDialog(win.state, ("設計",), win).windowTitle() == "枝の追加"
-    assert dlg.form.isRowVisible(dlg.color_btn)
-    places = [dlg.place.itemData(i) for i in range(dlg.place.count())]
-    assert ("設計", "回路", "評価") in places
-    dlg.name.setText("製品B")
-    dlg._save()
-    assert dlg.created_path == ("製品B",) and "製品B" in win.state.category_colors
-
-
 def test_dates_in_two_rows_and_hidden_for_daily(win):
     from PySide6.QtWidgets import QLabel
     work = _dialog(win, "業務")
     assert work.dates_row1.isAncestorOf(work.start_date) and work.dates_row1.isAncestorOf(work.planned_end)
     assert work.dates_row2.isAncestorOf(work.deadline) and work.dates_row2.isAncestorOf(work.done_date)
     assert [lb.text() for lb in work.dates_row1.findChildren(QLabel)] == ["完了予定日"]
-    assert work.form.labelForField(work.dates_row1).text() == "開始日"
-    assert work.form.labelForField(work.dates_row2).text() == "期限"
+    assert work.schedule_box.isAncestorOf(work.dates_row1) and work.schedule_box.isAncestorOf(work.dates_row2)
     for w in (work.status, work.priority, work.dates_row1, work.dates_row2):
-        assert work.form.isRowVisible(w)
+        assert work.field_visible(w)
     for kind in ("日常", "定期"):
         dlg = _dialog(win, kind)
         for w in (dlg.status, dlg.priority, dlg.dates_row1, dlg.dates_row2, dlg.progress):
-            assert not dlg.form.isRowVisible(w), kind
-        assert dlg.form.isRowVisible(dlg.category_picker.parentWidget())
+            assert not dlg.field_visible(w), kind
+        assert dlg.field_visible(dlg.category_picker)
 
 
 def test_save_daily_task_drops_status_priority_dates(win):
@@ -377,48 +357,20 @@ def test_task_list_right_click_menu(win, monkeypatch):
     assert tab.build_context_menu(tab.table.viewport().rect().bottomRight()) is None
 
 
-def test_settings_tree_shows_and_edits_categories(win, monkeypatch):
-    from PySide6.QtWidgets import QInputDialog, QMessageBox
-    from worklog_canvas.ui import task_dialog
+def test_settings_opens_category_manager(win, monkeypatch):
+    from worklog_canvas.ui import category_manager as cm
     from worklog_canvas.ui.settings_dialog import SettingsDialog
     dlg = SettingsDialog(win.state, win)
-    design = next(dlg.cat_list.topLevelItem(i) for i in range(dlg.cat_list.topLevelItemCount())
-                  if dlg.cat_list.topLevelItem(i).data(0, 0x0100) == ("設計",))
-    assert [design.child(i).text(0) for i in range(design.childCount())] == ["回路　（1 件）", "基板　（1 件）"]
-    assert design.child(0).child(0).text(0) == "評価　（0 件）"  # 3段目も出る
-    # 試験の下に追加
-    dlg._fill_categories(("試験",))
+    assert dlg.cat_summary.text().startswith("カテゴリ 2 個・枝 3 個")
+    opened = []
 
     def fake_exec(self):
-        self.name.setText("温度")
-        self._save()
-        return 1
-    monkeypatch.setattr(task_dialog.BranchDialog, "exec", fake_exec)
-    dlg._add_branch()
-    assert _tree(win.state.folder)["試験"] == {"温度": {}}
-    assert dlg._selected() == ("試験", "温度")
-    # 使っていないカテゴリは名前の変更・削除ができる
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("湿度", True))
-    dlg._rename_category()
-    assert _tree(win.state.folder)["試験"] == {"湿度": {}}
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
-    dlg._delete_category()
-    assert _tree(win.state.folder)["試験"] == {}
-    # 使っているカテゴリ（の上）は削除できない
-    dlg._fill_categories(("設計", "回路"))
-    dlg._delete_category()
-    assert "使われているため" in dlg.cat_err.text()
-    # 4段目の下には追加できない
-    win.state.folder.add_category_path(["設計", "回路", "評価", "温度"])
-    dlg._fill_categories(("設計", "回路", "評価", "温度"))
-    dlg._add_branch()
-    assert "4段まで" in dlg.cat_err.text()
-    # カテゴリの色を変える（枝を選んでいてもそのカテゴリの色）
-    from PySide6.QtGui import QColor
-    from worklog_canvas.ui.widgets import ColorPickerDialog
-    monkeypatch.setattr(ColorPickerDialog, "get_color", staticmethod(lambda *a, **k: "#008300"))
-    dlg._change_color()
-    assert win.state.category_colors["設計"] == "#008300"
+        opened.append(True)
+        self.state.folder.add_category_path(["試験", "温度"])
+        return 0
+    monkeypatch.setattr(cm.CategoryManagerDialog, "exec", fake_exec)
+    dlg.btn_categories.click()
+    assert opened and dlg.cat_summary.text().startswith("カテゴリ 2 個・枝 4 個")
 
 
 def test_no_estimate_field_and_actual_hours_in_task_list(win):

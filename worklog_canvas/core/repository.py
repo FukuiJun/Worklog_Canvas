@@ -247,6 +247,91 @@ class DataFolder:
         parent.children = [c for c in parent.children if c.name != path[-1]]
         self._write_categories(current)
 
+    def move_category_path(self, path, delta: int) -> bool:
+        """同じ親の中で、カテゴリ（枝）の順番を delta 個ずらす（プルダウンの並び順になる）。
+
+        端より先へは動かさない。動かしたら True。
+        """
+        path = list(path)
+        current = self.load_categories()
+        if len(path) == 1:
+            siblings = current
+        else:
+            parent = self._node(current, path[:-1])
+            if parent is None:
+                raise KeyError(category_label(path))
+            siblings = parent.children
+        idx = next((i for i, c in enumerate(siblings) if c.name == path[-1]), None)
+        if idx is None:
+            raise KeyError(category_label(path))
+        new = max(0, min(len(siblings) - 1, idx + delta))
+        if new == idx:
+            return False
+        siblings.insert(new, siblings.pop(idx))
+        self._write_categories(current)
+        return True
+
+    def add_category_outline(self, parent, text: str) -> list[list[str]]:
+        """字下げした複数行の文字（1行1つ。字下げの深さで段を表す）から、parent の下にまとめて追加する。
+
+        字下げは行頭の半角スペース・全角スペース・タブで数える（半角2つ＝全角1つ＝タブ1つ＝1段）。
+        既にあるものはそのまま使う。追加したもののパスを返す。段の上限を超える・名前が正しくないときは
+        何も追加せずに ValidationError。
+        """
+        parent = list(parent)
+        paths = parse_category_outline(text, parent)
+        for p in paths:
+            validate_category_path(p)
+        added = []
+        for p in paths:
+            if self._node(self.load_categories(), p) is None:
+                self.add_category_path(p)
+                added.append(p)
+        return added
+
+
+def _indent_level(line: str) -> tuple[int, str]:
+    width = 0
+    i = 0
+    for i, ch in enumerate(line):
+        if ch == " ":
+            width += 1
+        elif ch in ("　", "\t"):
+            width += 2
+        else:
+            break
+    else:
+        return 0, ""
+    return width // 2, line[i:].strip()
+
+
+def parse_category_outline(text: str, parent=()) -> list[list[str]]:
+    """字下げした複数行の文字を、parent からのパスの一覧にする（親が先）。空行は飛ばす。"""
+    parent = list(parent)
+    stack: list[str] = []
+    paths: list[list[str]] = []
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip():
+            continue
+        level, name = _indent_level(raw.rstrip())
+        for prefix in ("・", "-", "*", "•"):  # 箇条書きの記号は外す
+            if name.startswith(prefix):
+                name = name[len(prefix):].strip()
+                break
+        if level > len(stack):
+            if not stack and level:
+                raise ValidationError("カテゴリ名", f"{lineno}行目: 1行目は字下げしないでください")
+            level = len(stack)  # 2段以上深く字下げしたときは、1段深いものとして扱う
+        stack = stack[:level]
+        name = validate_category_name(name)
+        stack.append(name)
+        p = parent + stack
+        if p not in paths:
+            paths.append(p)
+    if not paths:
+        raise ValidationError("カテゴリ名", "追加する名前を入力してください")
+    return paths
+
 
 class UserRepository:
     """1人分のデータ。変更系メソッドは呼ぶたびに該当ファイルへ自動保存する。"""

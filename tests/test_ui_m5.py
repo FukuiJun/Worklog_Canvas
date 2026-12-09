@@ -182,14 +182,14 @@ def test_settings_display_name_and_view_range(win, sample_folder):
     assert Settings.load().view_start == "07:00"
 
 
-def test_settings_category_in_use_cannot_be_deleted(win, monkeypatch):
-    dlg = SettingsDialog(win.state, win)
-    for i in range(dlg.cat_list.topLevelItemCount()):
-        if dlg.cat_list.topLevelItem(i).data(0, Qt.UserRole) == ("治具",):
-            dlg.cat_list.setCurrentItem(dlg.cat_list.topLevelItem(i))
+def test_category_in_use_cannot_be_deleted(win, monkeypatch):
+    from worklog_canvas.ui.category_manager import CategoryManagerDialog
+    dlg = CategoryManagerDialog(win.state, win, select=("治具",))
+    assert dlg.selected() == ("治具",)
+    assert not dlg.btn_delete.isEnabled() and "使っているため" in dlg.btn_delete.toolTip()
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
-    dlg._delete_category()
-    assert "使われているため" in dlg.cat_err.text()
+    assert dlg.delete_selected() is False
+    assert "使っているため" in dlg.err.text()
     assert "治具" in win.state.folder.category_colors()
 
 

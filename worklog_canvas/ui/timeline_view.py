@@ -6,10 +6,12 @@ import datetime as _dt
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QCursor, QDrag, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import (
+    QAction, QBrush, QColor, QCursor, QDrag, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QShortcut,
+)
 from PySide6.QtWidgets import (
-    QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMenu,
-    QMessageBox,
+    QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMenu, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
@@ -286,6 +288,15 @@ class TimelineCanvas(QWidget):
         return False
 
     # --- 描画 ---------------------------------------------------------------
+    EMPTY_HINT = "空いている時間をドラッグして作業を記録\n左のタスクをここへドラッグしても記録できます"
+
+    def _paint_empty_hint(self, p: QPainter) -> None:
+        """記録がまだない期間に、操作の案内を薄く出す。"""
+        top = self.y_of(max(self.view_start, min(self.view_end, 12 * 60))) - 40
+        r = QRectF(GUTTER, top, self.width() - GUTTER, 80)
+        p.setPen(QColor("#A3B1BE"))
+        p.drawText(r, Qt.AlignCenter, self.EMPTY_HINT)
+
     def paintEvent(self, ev):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -337,6 +348,8 @@ class TimelineCanvas(QWidget):
         if self._drag and self._drag.get("active") and self._drag.get("preview") is not None:
             self._paint_bar(p, self._drag["preview"], tasks, preview=True)
         self._paint_appointments(p, strips_only=True)
+        if not self._drag and not self.state.readonly and not self.visible_worklogs():
+            self._paint_empty_hint(p)
         if self._ghost:
             col, s, e = self._ghost
             r = QRectF(self.col_x(col) + 2, self.y_of(s), cw - 4, self.y_of(e) - self.y_of(s))
@@ -881,6 +894,8 @@ class TimelineFooter(_ColumnStrip):
 class TaskPanel(QListWidget):
     """未完了タスクの一覧。タイムラインへドラッグできる。"""
 
+    refreshed = Signal()
+
     def __init__(self, state: AppState, parent=None):
         super().__init__(parent)
         self.state = state
@@ -898,7 +913,20 @@ class TaskPanel(QListWidget):
             due = f"　完了予定 {t.planned_end:%m/%d}" if t.planned_end else ""
             item.setToolTip(f"{t.id}　{category_label(t.category_path) or '（カテゴリなし）'}　{t.status}　{t.progress}%{due}\n"
                             "タイムラインの空き時間へドラッグすると1時間の作業バーを作成")
+            item.setData(Qt.UserRole + 1, f"{t.name}\n{category_label(t.category_path)}".lower())
             self.addItem(item)
+        self.refreshed.emit()
+
+    def apply_filter(self, word: str) -> int:
+        """タスク名・カテゴリに word を含むものだけ出す。出ている件数を返す。"""
+        word = word.strip().lower()
+        shown = 0
+        for i in range(self.count()):
+            item = self.item(i)
+            hide = bool(word) and word not in item.data(Qt.UserRole + 1)
+            item.setHidden(hide)
+            shown += not hide
+        return shown
 
     def mimeTypes(self):
         return [TASK_MIME]
@@ -926,25 +954,39 @@ class TimelineTab(QWidget):
         self.mode = state.settings.view_mode if state.settings.view_mode in ("day", "week", "month") else "week"
         self.anchor = state.today()
 
-        # 上部の操作
+        # 上部の操作: [◀][今日][▶]  期間  [日|週|月]  ……  [予定を取り込む][再読み込み]
         bar = QHBoxLayout()
-        self.btn_prev = QPushButton("◀ 前へ")
+        bar.setSpacing(6)
+        self.btn_prev = QPushButton("◀")
+        self.btn_prev.setToolTip("前へ（←）")
         self.btn_today = QPushButton("今日")
-        self.btn_next = QPushButton("次へ ▶")
+        self.btn_today.setToolTip("今日を表示（T）")
+        self.btn_next = QPushButton("▶")
+        self.btn_next.setToolTip("次へ（→）")
+        for b in (self.btn_prev, self.btn_next):
+            b.setFixedWidth(46)
         self.period_label = QLabel()
         f = self.period_label.font()
         f.setBold(True)
-        f.setPointSizeF(f.pointSizeF() + 1)
+        f.setPointSizeF(f.pointSizeF() + 2)
         self.period_label.setFont(f)
+        self.period_label.setMinimumWidth(220)
         self.btn_day = QToolButton(text="日")
         self.btn_week = QToolButton(text="週")
         self.btn_month = QToolButton(text="月")
-        self.btn_month.setToolTip("1か月をマス目で表示（日付をクリックするとその日を表示）")
+        self.btn_day.setToolTip("1日を表示（D）")
+        self.btn_week.setToolTip("1週間を表示（W）")
+        self.btn_month.setToolTip("1か月をマス目で表示（M）。日付をクリックするとその日を表示")
         grp = QButtonGroup(self)
-        for b in (self.btn_day, self.btn_week, self.btn_month):
+        for b, seg in ((self.btn_day, "first"), (self.btn_week, "true"), (self.btn_month, "last")):
             b.setCheckable(True)
-            b.setMinimumWidth(40)
+            b.setMinimumWidth(52)
+            b.setProperty("segment", seg)
             grp.addButton(b)
+        modes = QHBoxLayout()
+        modes.setSpacing(0)
+        for b in (self.btn_day, self.btn_week, self.btn_month):
+            modes.addWidget(b)
         self.btn_import = QPushButton("予定を取り込む")
         self.btn_import.setProperty("accent", True)
         self.btn_import.setToolTip("Outlookから保存した予定表ファイル（.ics）を選ぶ。タイムラインへドラッグ＆ドロップしても読み込めます")
@@ -953,12 +995,9 @@ class TimelineTab(QWidget):
         self.ics_file: ics.IcsFile | None = None
         for wdg in (self.btn_prev, self.btn_today, self.btn_next):
             bar.addWidget(wdg)
-        bar.addSpacing(12)
+        bar.addSpacing(14)
         bar.addWidget(self.period_label)
-        bar.addSpacing(12)
-        bar.addWidget(self.btn_day)
-        bar.addWidget(self.btn_week)
-        bar.addWidget(self.btn_month)
+        bar.addLayout(modes)
         bar.addStretch()
         bar.addWidget(self.btn_import)
         bar.addWidget(self.btn_reload)
@@ -976,10 +1015,23 @@ class TimelineTab(QWidget):
         hint.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         ll.addWidget(cap)
         ll.addWidget(hint)
+        self.panel_filter = QLineEdit()
+        self.panel_filter.setPlaceholderText("タスク名・カテゴリで絞り込み")
+        self.panel_filter.setClearButtonEnabled(True)
+        ll.addSpacing(4)
+        ll.addWidget(self.panel_filter)
         self.panel = TaskPanel(state)
         self.panel.setStyleSheet("QListWidget { border: 0; }")
         self.panel.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        ll.addWidget(self.panel)
+        ll.addWidget(self.panel, 1)
+        self.panel_empty = QLabel()
+        self.panel_empty.setWordWrap(True)
+        self.panel_empty.setAlignment(Qt.AlignCenter)
+        self.panel_empty.setProperty("role", "empty")
+        ll.addWidget(self.panel_empty)
+        ll.addStretch()  # 一覧を隠したとき、上の見出しと絞り込みが間延びしないように
+        self.panel_filter.textChanged.connect(self._filter_panel)
+        self.panel.refreshed.connect(self._filter_panel)
 
         # 右: タイムライン
         self.canvas = TimelineCanvas(state)
@@ -1019,6 +1071,7 @@ class TimelineTab(QWidget):
         lay.addLayout(bar)
         lay.addLayout(body, 1)
 
+        self._install_shortcuts()
         self.btn_prev.clicked.connect(lambda: self.step(-1))
         self.btn_next.clicked.connect(lambda: self.step(1))
         self.btn_today.clicked.connect(self.go_today)
@@ -1166,6 +1219,24 @@ class TimelineTab(QWidget):
     def refresh_all(self) -> None:
         self.panel.refresh()
         self.refresh_canvas()
+
+    def _filter_panel(self) -> None:
+        shown = self.panel.apply_filter(self.panel_filter.text())
+        if self.panel.count() == 0:
+            self.panel_empty.setText("未完了のタスクはありません。\n「タスク一覧」の「＋ タスクを追加」で作れます。")
+        elif shown == 0:
+            self.panel_empty.setText("絞り込みに合うタスクはありません。")
+        self.panel_empty.setVisible(shown == 0)
+        self.panel.setVisible(shown > 0)
+
+    def _install_shortcuts(self) -> None:
+        """←/→ 前後、T 今日、D/W/M 日・週・月（文字の入力欄では効かない）。"""
+        for key, fn in (("Left", lambda: self.step(-1)), ("Right", lambda: self.step(1)),
+                        ("T", self.go_today), ("D", lambda: self.set_mode("day")),
+                        ("W", lambda: self.set_mode("week")), ("M", lambda: self.set_mode("month"))):
+            sc = QShortcut(QKeySequence(key), self)
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
 
         self.refresh_canvas()
 
