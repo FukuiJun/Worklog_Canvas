@@ -113,10 +113,10 @@ def _dialog(win, kind):
 def test_dialog_fields_per_type(win):
     work = _dialog(win, "業務")
     assert work.windowTitle() == "業務タスクの追加"
-    assert work.form.isRowVisible(work.progress) and work.recurrence_box.isHidden()
+    assert work.field_visible(work.progress) and work.recurrence_box.isHidden()
     daily = _dialog(win, "日常")
     assert daily.windowTitle() == "日常タスクの追加" and daily.status.currentText() == "進行中"
-    assert not daily.form.isRowVisible(daily.progress) and not daily.form.isRowVisible(daily.deadline)
+    assert not daily.field_visible(daily.progress) and not daily.field_visible(daily.deadline)
     rec = _dialog(win, "定期")
     assert not rec.recurrence_box.isHidden()
 

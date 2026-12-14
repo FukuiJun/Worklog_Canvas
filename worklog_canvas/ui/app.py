@@ -51,7 +51,7 @@ class MainWindow(QMainWindow):
         top.setSpacing(10)
         logo = QLabel()
         logo.setFixedSize(30, 30)
-        logo.setStyleSheet(f"background: {theme.ACCENT}; border-radius: 10px;")
+        logo.setPixmap(theme.app_icon().pixmap(30, 30))
         top.addWidget(logo)
         app_name = QLabel(APP_TITLE)
         app_name.setStyleSheet("font-weight: bold; font-size: 15px;")
@@ -70,7 +70,11 @@ class MainWindow(QMainWindow):
         top.addSpacing(12)
         top.addWidget(self.banner)
         top.addStretch()
+        self.btn_categories = QPushButton("カテゴリの管理…")
+        self.btn_categories.setToolTip("カテゴリと枝（製品 ＞ 分野 ＞ 工程 など）の追加・名前の変更・色・並べ替え・削除")
+        top.addWidget(self.btn_categories)
         self.btn_settings = QPushButton("設定…")
+        self.btn_settings.setToolTip("表示名・データフォルダ・タイムラインの表示時間帯")
         top.addWidget(self.btn_settings)
 
         self.tabs = QTabWidget()
@@ -84,6 +88,11 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.summary, "集計・週報")
         self.tabs.addTab(self.team, "チーム")
         self.tabs.addTab(self.plan, "全体予定")
+        for i, tip in enumerate(("作業の記録（Ctrl+1）", "タスクの追加・編集（Ctrl+2）", "時間の集計と週報（Ctrl+3）",
+                                 "メンバーの状況（Ctrl+4）", "全員のタスクの予定と進み具合（Ctrl+5）")):
+            self.tabs.setTabToolTip(i, tip)
+            QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self).activated.connect(
+                lambda i=i: self.tabs.setCurrentIndex(i))
         central = QWidget()
         cl = QVBoxLayout(central)
         cl.setContentsMargins(16, 14, 16, 8)
@@ -123,6 +132,7 @@ class MainWindow(QMainWindow):
         self.user_combo.activated.connect(self._user_selected)
         self.btn_refresh.clicked.connect(self.refresh_from_disk)
         self.btn_settings.clicked.connect(self.open_settings)
+        self.btn_categories.clicked.connect(self.open_category_manager)
         QShortcut(QKeySequence.Undo, self).activated.connect(self._undo)
 
         self.fill_users()
@@ -238,6 +248,12 @@ class MainWindow(QMainWindow):
             self.fill_users()
             self._sync_banner()
             self.state.tasks_changed.emit()
+
+    def open_category_manager(self) -> None:
+        from .category_manager import CategoryManagerDialog
+        CategoryManagerDialog(self.state, self).exec()
+        self.state.reload_categories()
+        self.state.tasks_changed.emit()
 
     def _undo(self) -> None:
         if self.tabs.currentWidget() is self.timeline:
@@ -375,6 +391,16 @@ def _excepthook(exc_type, exc, tb) -> None:
         pass
 
 
+def install_japanese(app) -> bool:
+    """「OK」「Cancel」「Yes」などの標準のボタン・メニューを日本語にする（Qt の日本語訳を読み込む）。"""
+    from PySide6.QtCore import QLibraryInfo, QTranslator
+    tr = QTranslator(app)
+    if tr.load("qtbase_ja", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(tr)
+        return True
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="WorklogCanvas")
     parser.add_argument("--data", help="データフォルダ（設定より優先。開発・確認用）")
@@ -392,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication([sys.argv[0], *qt_args])
     app.setApplicationName(APP_TITLE)
     _apply_font(app)
+    install_japanese(app)
 
     settings = Settings.load()
     data = args.data or settings.data_folder

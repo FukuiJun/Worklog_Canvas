@@ -1,111 +1,82 @@
-"""タスクの追加・編集ダイアログ（F-01）と、カテゴリの追加。"""
+"""タスクの追加・編集ダイアログ（F-01）。"""
 from __future__ import annotations
 
 import copy
 from dataclasses import replace
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
-    QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from ..core.colors import UNCATEGORIZED_COLOR, next_category_color
+from ..core.colors import UNCATEGORIZED_COLOR
 from ..core.models import (
-    KIND_TASK, MAX_CATEGORY_DEPTH, PRIORITIES, STATUS_DONE, STATUSES, TASK_NAME_MAX, TASK_TYPES, TYPE_DAILY,
-    TYPE_RECURRING, TYPE_WORK, Task, ValidationError, category_label,
+    KIND_TASK, PRIORITIES, STATUS_DONE, STATUSES, TASK_NAME_MAX, TASK_TYPES, TYPE_DAILY, TYPE_RECURRING, TYPE_WORK,
+    Task, ValidationError,
 )
+from . import theme
 from .state import AppState
 from .widgets import (
-    CategoryPicker, ColorPickerDialog, OptionalDateEdit, ProgressBarInput, RadioChoice, color_icon, error_label, iter_categories, row_label,
-    show_error,
+    CategoryPicker, ColorPickerDialog, OptionalDateEdit, ProgressBarInput, RadioChoice, SegmentedChoice, color_icon,
+    error_label, row_label, show_error,
 )
+
+LABEL_WIDTH = 92  # 見出しの列の幅（まとまりをまたいで左端をそろえる）
+
+
+def _section(title: str) -> tuple[QFrame, QFormLayout]:
+    """見出し付きの白いまとまり（カード）と、その中の入力欄の並び。"""
+    box = QFrame()
+    theme.card(box)
+    box.setProperty("compact", True)
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(18, 12, 18, 14)
+    lay.setSpacing(8)
+    head = QLabel(title)
+    head.setProperty("role", "sectionTitle")
+    lay.addWidget(head)
+    form = QFormLayout()
+    form.setContentsMargins(0, 0, 0, 0)
+    form.setHorizontalSpacing(14)
+    form.setVerticalSpacing(8)
+    form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+    lay.addLayout(form)
+    return box, form
+
+
+def _label(text: str) -> QLabel:
+    label = row_label(text)
+    label.setFixedWidth(LABEL_WIDTH)
+    return label
 from .worklog_dialog import confirm_done
 
 
-class BranchDialog(QDialog):
-    """カテゴリまたは枝の追加。「追加する場所」（一番上＝新しいカテゴリ、またはあるカテゴリ・枝の下）と名前、カテゴリのときだけ色。"""
-
-    TOP = "（新しいカテゴリ）"
-
-    def __init__(self, state: AppState, parent_path=(), parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("カテゴリの追加" if not parent_path else "枝の追加")
-        self.state = state
-        self.created_path: tuple | None = None
-        self.place = QComboBox()
-        self.place.addItem(self.TOP, ())
-        for path, depth in iter_categories(state.category_tree):
-            if len(path) < MAX_CATEGORY_DEPTH:  # 4段目の下には作れない
-                label = path[0] if depth == 0 else "　" * depth + "└ " + path[-1]
-                icon = color_icon(state.category_color(path[0]))
-                self.place.addItem(icon, label, path)
-        idx = next((k for k in range(self.place.count()) if self.place.itemData(k) == tuple(parent_path)), 0)
-        self.place.setCurrentIndex(idx)
-        self.name = QLineEdit()
-        self.name.setPlaceholderText("例: 次世代基板（カテゴリ）／回路・評価（枝）")
-        self.color = next_category_color(set(state.category_colors.values()))
-        self.color_btn = QPushButton()
-        self.color_btn.clicked.connect(self._pick)
-        self._show_color()
-        self.err = error_label()
-        form = QFormLayout()
-        self.form = form
-        form.addRow("追加する場所", self.place)
-        form.addRow("名前", self.name)
-        form.addRow("色", self.color_btn)
-        hint = QLabel(f"カテゴリから枝分かれさせて、{MAX_CATEGORY_DEPTH}段まで分けられます（例: 製品 → 分野 → 工程）。"
-                      "色はカテゴリに付きます。細かい作業の内容はタスク名にしてください。")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5B6B7B;")
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-        lay = QVBoxLayout(self)
-        lay.addLayout(form)
-        lay.addWidget(hint)
-        lay.addWidget(self.err)
-        lay.addWidget(buttons)
-        self.setMinimumWidth(460)
-        self.place.currentIndexChanged.connect(self._sync)
-        self._sync()
-
-    def _sync(self) -> None:
-        self.form.setRowVisible(self.color_btn, not self.place.currentData())
-
-    def _show_color(self) -> None:
-        self.color_btn.setIcon(color_icon(self.color, 16))
-        self.color_btn.setText(self.color)
-
-    def _pick(self) -> None:
-        c = ColorPickerDialog.get_color(self.color, self, "カテゴリの色を選ぶ")
-        if c:
-            self.color = c
-            self._show_color()
-
-    def _save(self) -> None:
-        parent_path = tuple(self.place.currentData() or ())
-        path = (*parent_path, self.name.text().strip())
-        try:
-            self.state.folder.add_category_path(list(path), self.color if not parent_path else None)
-        except ValidationError as e:
-            show_error(self.err, str(e))
-            return
-        except KeyError:
-            show_error(self.err, "追加する場所のフォルダが見つかりません（他の人が削除した可能性があります）")
-            return
-        except OSError as e:
-            show_error(self.err, f"保存できませんでした: {e}")
-            return
-        self.created_path = path  # 既にある場合も、そのフォルダを選ぶ
-        self.state.reload_categories()
-        self.accept()
-
-
 class TaskDialog(QDialog):
-    """task が None なら新規。duplicate_of を渡すと複製として新規作成。"""
+    """task が None なら新規。duplicate_of を渡すと複製として新規作成。
+
+    ┌ 業務タスクの追加 ─────────────────────────────┐
+    │ [業務タスク|日常タスク|定期タスク]  説明1行          │
+    │ ┌ 基本 ────────────────────────────┐ │
+    │ │ タスク名 * [                    ]   │ │
+    │ │ カテゴリ   [製品▾]→[回路▾] [管理…]   │ │
+    │ │ 色         ● カテゴリの色（色を選ぶ…）  │ │
+    │ └──────────────────────────────┘ │
+    │ ┌ 予定 ┐ 開始日・完了予定日 / 期限・完了日（業務のみ） │
+    │ ┌ 状況 ┐ ステータス・優先度・進捗率（業務のみ）        │
+    │ ┌ メモ ┐                                          │
+    │                          [キャンセル] [保存 Ctrl+Enter] │
+    └─────────────────────────────────────┘
+    """
 
     TYPE_LABELS = {TYPE_WORK: "業務タスク", TYPE_DAILY: "日常タスク", TYPE_RECURRING: "定期タスク"}
+    TYPE_HINTS = {
+        TYPE_WORK: "進捗率・完了予定日・期限を管理して、完了させるタスクです。",
+        TYPE_DAILY: "メール対応・雑務など、終わりのない日々の作業です（進捗率・期限なし）。",
+        TYPE_RECURRING: "朝会など、決まった時間に繰り返す作業です（進捗率・期限なし）。",
+    }
 
     def __init__(self, state: AppState, task: Task | None = None, parent=None, initial: Task | None = None,
                  task_type: str | None = None):
@@ -117,39 +88,49 @@ class TaskDialog(QDialog):
             base.task_type = task_type
         if task is None and not base.is_work and base.status == "未着手":
             base.status = "進行中"  # 日常・定期タスクは使い始めの状態で作る
-        label = self.TYPE_LABELS.get(base.task_type, "タスク")
-        self.setWindowTitle(f"{label}の編集" if task else f"{label}の追加")
+        self._is_edit = task is not None
 
+        # --- 種類 ---
+        self.task_type = SegmentedChoice([(self.TYPE_LABELS[t], t) for t in TASK_TYPES])
+        self.task_type.setAccessibleName("種類")
+        self.task_type.setCurrentIndex(self.task_type.findData(base.task_type))
+        self.type_hint = QLabel()
+        self.type_hint.setWordWrap(True)
+        self.type_hint.setProperty("role", "hint")
+        type_row = QHBoxLayout()
+        type_row.setSpacing(14)
+        type_row.addWidget(self.task_type)
+        type_row.addWidget(self.type_hint, 1)
+
+        # --- 基本 ---
+        self.basic_box, basic = _section("基本")
         self.name = QLineEdit(base.name)
         self.name.setMaxLength(TASK_NAME_MAX)
+        self.name.setPlaceholderText("例: 温度保護回路の評価")
+        self.name.setAccessibleName("タスク名")
         self.name_err = error_label()
         name_box = QWidget()
         nl = QVBoxLayout(name_box)
         nl.setContentsMargins(0, 0, 0, 0)
+        nl.setSpacing(2)
         nl.addWidget(self.name)
         nl.addWidget(self.name_err)
+        self.name.textEdited.connect(lambda _t: self._mark_name(False))
+        basic.addRow(_label("タスク名 *"), name_box)
 
-        # カテゴリ（選ぶと、その下の枝のプルダウンが横に出る）
+        # カテゴリ（選ぶと、その下の枝のプルダウンが横に出る）。増やす・直すのは「カテゴリの管理」で
         self.category_picker = CategoryPicker(state)
         self.category_picker.set_path(base.category_path)
+        self.btn_manage = QPushButton("管理…")
+        self.btn_manage.setToolTip("カテゴリと枝を追加・変更する画面を開きます（選んだものをこのタスクに使えます）")
+        self.btn_manage.clicked.connect(self.open_category_manager)
         cat_box = QWidget()
-        cl = QVBoxLayout(cat_box)
+        cl = QHBoxLayout(cat_box)
         cl.setContentsMargins(0, 0, 0, 0)
-        cl.setSpacing(4)
-        cl.addWidget(self.category_picker)
-        btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(0, 0, 0, 0)
-        self.btn_new_category = QPushButton("新しいカテゴリ…")
-        self.btn_new_category.setToolTip("一番上のカテゴリ（製品など）を追加")
-        self.btn_new_category.clicked.connect(self._new_category)
-        self.btn_branch = QPushButton("＋枝を追加…")
-        self.btn_branch.clicked.connect(self._new_branch)
-        btn_row.addWidget(self.btn_new_category)
-        btn_row.addWidget(self.btn_branch)
-        btn_row.addStretch()
-        cl.addLayout(btn_row)
-        self.category_picker.changed.connect(self._sync_branch_button)
-        self._sync_branch_button()
+        cl.setSpacing(8)
+        cl.addWidget(self.category_picker, 1)
+        cl.addWidget(self.btn_manage, 0, Qt.AlignTop)
+        basic.addRow(_label("カテゴリ"), cat_box)
 
         # 色（タスクごとに選べる。選ばなければカテゴリの色。両方あればタスクの色が優先）
         self.task_color = base.color
@@ -166,34 +147,9 @@ class TaskDialog(QDialog):
         col.addStretch()
         self.category_picker.changed.connect(self._show_task_color)
         self._show_task_color()
+        basic.addRow(_label("色"), color_box)
 
-        self.status = RadioChoice(STATUSES)
-        self.status.setCurrentText(base.status)
-        self.priority = RadioChoice(PRIORITIES)
-        self.priority.setCurrentText(base.priority)
-        self.start_date, self.planned_end, self.deadline, self.done_date = (
-            OptionalDateEdit(today=state.today) for _ in range(4))
-        self.start_date.set_date(base.start_date)
-        self.planned_end.set_date(base.planned_end)
-        self.deadline.set_date(base.deadline)
-        self.done_date.set_date(base.done_date)
-        self.progress = ProgressBarInput()
-        self.progress.setValue(base.progress)
-        self.memo = QPlainTextEdit(base.memo)
-        self.memo.setFixedHeight(80)
-        self.task_type = QComboBox()
-        for t in TASK_TYPES:
-            self.task_type.addItem(self.TYPE_LABELS[t], t)
-        self.task_type.setCurrentIndex(self.task_type.findData(base.task_type))
-        self.type_hint = QLabel()
-        self.type_hint.setWordWrap(True)
-        self.type_hint.setStyleSheet("color: #5B6B7B;")
-        type_box = QWidget()
-        tl_ = QVBoxLayout(type_box)
-        tl_.setContentsMargins(0, 0, 0, 0)
-        tl_.addWidget(self.task_type)
-        tl_.addWidget(self.type_hint)
-        # 定期タスクの繰り返しの時間帯（タスクをメインにした定期の時間帯。1つ目を編集する）
+        # --- 定期タスクの繰り返しの時間帯（タスクをメインにした定期の時間帯。1つ目を編集する） ---
         from .recurring_dialog import RecurrenceFields, default_recurrence
         linked = state.repo.recurring_of(task.id) if task else []
         self._recurrence_base = copy.deepcopy(linked[0]) if linked else default_recurrence(state)
@@ -202,38 +158,86 @@ class TaskDialog(QDialog):
         rl = QVBoxLayout(self.recurrence_box)
         rl.addWidget(self.recurrence)
 
-        form = QFormLayout()
-        self.form = form
-        form.addRow("種類", type_box)
-        form.addRow("タスク名 *", name_box)
-        form.addRow("カテゴリ", cat_box)
-        form.addRow("色", color_box)
-        form.addRow(row_label("ステータス"), self.status)
-        form.addRow(row_label("優先度"), self.priority)
+        # --- 予定（業務のみ） ---
+        self.schedule_box, schedule = _section("予定")
+        self.start_date, self.planned_end, self.deadline, self.done_date = (
+            OptionalDateEdit(today=state.today) for _ in range(4))
+        self.start_date.set_date(base.start_date)
+        self.planned_end.set_date(base.planned_end)
+        self.deadline.set_date(base.deadline)
+        self.done_date.set_date(base.done_date)
         # 日付4項目は2行にまとめる（開始日・完了予定日 / 期限・完了日）
         self.dates_row1 = self._date_pair(self.start_date, "完了予定日", self.planned_end)
         self.dates_row2 = self._date_pair(self.deadline, "完了日", self.done_date)
-        form.addRow("開始日", self.dates_row1)
-        form.addRow("期限", self.dates_row2)
-        form.addRow(row_label("進捗率"), self.progress)
-        form.addRow("メモ", self.memo)
+        schedule.addRow(_label("開始日"), self.dates_row1)
+        schedule.addRow(_label("期限"), self.dates_row2)
+
+        # --- 状況（業務のみ） ---
+        self.status_box, status_form = _section("状況")
+        self.status = RadioChoice(STATUSES)
+        self.status.setCurrentText(base.status)
+        self.priority = RadioChoice(PRIORITIES)
+        self.priority.setCurrentText(base.priority)
+        self.progress = ProgressBarInput()
+        self.progress.setValue(base.progress)
+        status_form.addRow(_label("ステータス"), self.status)
+        status_form.addRow(_label("優先度"), self.priority)
+        status_form.addRow(_label("進捗率"), self.progress)
+
+        # --- メモ ---
+        self.memo_box, memo_form = _section("メモ")
+        self.memo = QPlainTextEdit(base.memo)
+        self.memo.setFixedHeight(72)
+        self.memo.setPlaceholderText("手順・関係者・参考資料の場所など（週報には出ません）")
+        memo_form.addRow(self.memo)
+
         self.err = error_label()
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Cancel).setText("キャンセル")
+        self.btn_save = QPushButton("保存")
+        self.btn_save.setProperty("accent", True)
+        self.btn_save.setDefault(True)
+        self.btn_save.setToolTip("保存して閉じる（Ctrl+Enter）")
+        buttons.addButton(self.btn_save, QDialogButtonBox.AcceptRole)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
+        for key in ("Ctrl+Return", "Ctrl+Enter"):
+            QShortcut(QKeySequence(key), self, activated=self._save)
+
+        body = QWidget()
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 4, 0)
+        bl.setSpacing(10)
+        for w in (self.basic_box, self.recurrence_box, self.schedule_box, self.status_box, self.memo_box):
+            bl.addWidget(w)
+        bl.addStretch()
+        scroll = QScrollArea()  # 画面が低いPCでも、ボタンが隠れないように中身だけスクロールする
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(body)
+        self.scroll = scroll
+
         lay = QVBoxLayout(self)
-        lay.addLayout(form)
-        lay.addWidget(self.recurrence_box)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(10)
+        lay.addLayout(type_row)
+        lay.addWidget(scroll, 1)
         lay.addWidget(self.err)
         lay.addWidget(buttons)
         self.status.currentTextChanged.connect(self._status_changed)
         self.task_type.currentIndexChanged.connect(self._type_changed)
-        self.setMinimumWidth(680)
+        self.setMinimumWidth(720)
         self.saved: Task | None = None
         self._type_changed()
+        self.name.setFocus()
 
     def current_type(self) -> str:
         return self.task_type.currentData()
+
+    def field_visible(self, w: QWidget) -> bool:
+        """入力欄が（種類に合わせて）出ているか。"""
+        return w.isVisibleTo(self)
 
     @staticmethod
     def _date_pair(left: QWidget, right_label: str, right: QWidget) -> QWidget:
@@ -256,15 +260,26 @@ class TaskDialog(QDialog):
         """
         kind = self.current_type()
         is_work = kind == TYPE_WORK
-        for w in (self.status, self.priority, self.dates_row1, self.dates_row2, self.progress):
-            self.form.setRowVisible(w, is_work)
+        self.schedule_box.setVisible(is_work)
+        self.status_box.setVisible(is_work)
         self.recurrence_box.setVisible(kind == TYPE_RECURRING)
-        self.type_hint.setText({
-            TYPE_WORK: "進捗率・完了予定日・期限を管理し、完了させるタスク",
-            TYPE_DAILY: "メール対応・雑務など終わりのない日々の作業（進捗率・期限なし）",
-            TYPE_RECURRING: "朝会など決まった時間に繰り返す作業（進捗率・期限なし）",
-        }[kind])
-        self.adjustSize()
+        self.type_hint.setText(self.TYPE_HINTS[kind])
+        label = self.TYPE_LABELS.get(kind, "タスク")
+        self.setWindowTitle(f"{label}の編集" if self._is_edit else f"{label}の追加")
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        """中身に合わせて高さを決める（画面に収まらないときはスクロールする）。"""
+        body = self.scroll.widget()
+        body.adjustSize()
+        want = body.sizeHint().height() + 140
+        screen = self.screen().availableGeometry().height() if self.screen() else 900
+        self.resize(max(self.width(), 720), min(want, int(screen * 0.9)))
+
+    def _mark_name(self, invalid: bool) -> None:
+        self.name.setProperty("invalid", invalid)
+        self.name.style().unpolish(self.name)
+        self.name.style().polish(self.name)
 
     def _category_color(self) -> str:
         path = self.category_picker.path()
@@ -289,35 +304,14 @@ class TaskDialog(QDialog):
         self.task_color = ""
         self._show_task_color()
 
-    def _sync_branch_button(self) -> None:
-        path = self.category_picker.path()
-        ok = bool(path) and len(path) < MAX_CATEGORY_DEPTH
-        self.btn_branch.setEnabled(ok)
-        self.btn_branch.setToolTip(
-            f"「{category_label(path)}」の下に枝を追加" if ok else
-            ("先にカテゴリを選んでください" if not path else f"枝はカテゴリを含めて{MAX_CATEGORY_DEPTH}段までです"))
-
-    def _new_category(self) -> None:
-        dlg = BranchDialog(self.state, (), self)
-        if dlg.exec() and dlg.created_path:
-            self.category_picker.set_path(dlg.created_path)
-
-    def _new_branch(self) -> None:
-        """いま選んでいる一番下の段の下に枝を追加して選ぶ。"""
-        path = self.category_picker.path()
-        if not path or len(path) >= MAX_CATEGORY_DEPTH:
-            return
-        name, ok = QInputDialog.getText(self, "枝の追加", f"「{category_label(path)}」の下に追加する枝の名前")
-        if not ok or not name.strip():
-            return
-        try:
-            self.state.folder.add_category_path([*path, name.strip()])
-        except (ValidationError, KeyError, OSError) as e:
-            msg = "カテゴリが見つかりません（他の人が削除した可能性があります）" if isinstance(e, KeyError) else str(e)
-            QMessageBox.warning(self, "枝の追加", f"追加できませんでした: {msg}")
-            return
-        self.state.reload_categories()
-        self.category_picker.set_path((*path, name.strip()))
+    def open_category_manager(self) -> None:
+        """カテゴリの管理を開く。「このカテゴリを使う」で閉じたら、それを選ぶ。閉じただけなら今の選択のまま。"""
+        from .category_manager import CategoryManagerDialog
+        current = self.category_picker.path()
+        dlg = CategoryManagerDialog(self.state, self, select=current or None, pick=True)
+        dlg.exec()
+        self.category_picker.set_path(dlg.chosen_path if dlg.chosen_path else current)
+        self._show_task_color()
 
     def _status_changed(self, status: str) -> None:
         """完了にしたら完了日に今日を自動入力、完了以外に戻したら空にする。"""
@@ -382,6 +376,9 @@ class TaskDialog(QDialog):
                     repo.delete_recurring(r.id)
         except ValidationError as e:
             show_error(self.name_err if e.field == "タスク名" else self.err, str(e))
+            if e.field == "タスク名":
+                self._mark_name(True)
+                self.name.setFocus()
             return
         except OSError as e:
             show_error(self.err, f"保存できませんでした: {e}")

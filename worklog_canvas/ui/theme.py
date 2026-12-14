@@ -104,6 +104,43 @@ QListWidget::item {{ padding: 7px 8px; margin: 2px 0; border-radius: 12px; }}
 QListWidget::item:hover {{ background: {ROW}; }}
 QListWidget::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}
 
+QTreeWidget {{
+    background: {WHITE}; border: 1px solid {LINE_SOFT}; border-radius: {RADIUS_ROW}px; padding: 4px;
+    selection-background-color: {ACCENT_SOFT}; selection-color: {TEXT}; outline: 0;
+}}
+QTreeWidget::item {{ padding: 5px 2px; }}
+QTreeWidget::item:hover {{ background: {ROW}; }}
+QTreeWidget::item:selected {{ background: {ACCENT_SOFT}; color: {ACCENT_TEXT}; }}
+QTreeWidget QLineEdit {{ padding: 1px 6px; border-radius: 6px; border: 1px solid {ACCENT}; }}
+
+QLabel[role="hint"] {{ color: {TEXT_MUTED}; }}
+QLabel[role="note"] {{ color: #8A5A00; background: #FFF6E0; border-radius: 8px; padding: 6px 8px; }}
+QLabel[role="section"] {{ color: {ACCENT_TEXT}; font-weight: bold; font-size: 11pt; }}
+QLabel[role="sectionTitle"] {{ color: {TEXT_SUB}; font-weight: bold; }}
+QLabel[role="empty"] {{ color: #8796A5; padding: 18px 8px; }}
+QLineEdit[invalid="true"] {{ border: 1px solid #E57373; background: #FFF7F7; }}
+QPushButton[danger="true"] {{ color: {DANGER_TEXT}; }}
+QPushButton[danger="true"]:hover {{ background: #FDEDEC; border-color: #F3C2BF; }}
+QPushButton[danger="true"]:disabled {{ color: #C8B5B4; }}
+
+QToolButton[segment="true"] {{
+    background: {WHITE}; border: 1px solid {LINE}; border-radius: 0; padding: 6px 16px; margin: 0;
+}}
+QToolButton[segment="first"] {{
+    background: {WHITE}; border: 1px solid {LINE}; border-top-left-radius: 15px; border-bottom-left-radius: 15px;
+    border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 6px 16px; margin: 0;
+}}
+QToolButton[segment="last"] {{
+    background: {WHITE}; border: 1px solid {LINE}; border-top-right-radius: 15px; border-bottom-right-radius: 15px;
+    border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 6px 16px; margin: 0;
+}}
+QToolButton[segment="true"]:hover, QToolButton[segment="first"]:hover, QToolButton[segment="last"]:hover {{
+    background: #F1F7FB;
+}}
+QToolButton[segment="true"]:checked, QToolButton[segment="first"]:checked, QToolButton[segment="last"]:checked {{
+    background: {ACCENT_SOFT}; color: {ACCENT_TEXT}; font-weight: bold; border-color: #9FD3EE;
+}}
+
 QScrollArea {{ border: 0; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

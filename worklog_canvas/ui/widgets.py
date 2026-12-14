@@ -220,6 +220,58 @@ class RadioChoice(QWidget):
             self.buttons[text].setChecked(True)
 
 
+class SegmentedChoice(QWidget):
+    """つながったボタンで1つ選ぶ（[業務タスク|日常タスク|定期タスク] など）。
+
+    QComboBox と同じ currentData / findData / setCurrentIndex / currentIndexChanged で使える。
+    """
+
+    currentIndexChanged = Signal(int)
+
+    def __init__(self, items, parent=None):
+        """items: (表示名, 値) の並び。"""
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        self._values = []
+        self.buttons: list[QToolButton] = []
+        n = len(items)
+        for i, (text, value) in enumerate(items):
+            b = QToolButton()
+            b.setText(text)
+            b.setCheckable(True)
+            b.setProperty("segment", "first" if i == 0 else "last" if i == n - 1 else "true")
+            b.setCursor(Qt.PointingHandCursor)
+            self.group.addButton(b, i)
+            self.buttons.append(b)
+            self._values.append(value)
+            lay.addWidget(b)
+        lay.addStretch()
+        if items:
+            self.buttons[0].setChecked(True)
+        self.group.idToggled.connect(lambda i, on: on and self.currentIndexChanged.emit(i))
+
+    def count(self) -> int:
+        return len(self.buttons)
+
+    def currentIndex(self) -> int:
+        return self.group.checkedId()
+
+    def currentData(self):
+        i = self.currentIndex()
+        return self._values[i] if 0 <= i < len(self._values) else None
+
+    def findData(self, value) -> int:
+        return self._values.index(value) if value in self._values else -1
+
+    def setCurrentIndex(self, i: int) -> None:
+        if 0 <= i < len(self.buttons):
+            self.buttons[i].setChecked(True)
+
+
 class ProgressBarInput(QWidget):
     """進捗率をバー（スライダー）か数値で入力する（0〜100、5刻み）。バーと数値の欄は連動する。
 
