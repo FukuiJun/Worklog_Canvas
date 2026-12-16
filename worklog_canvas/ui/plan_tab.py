@@ -69,10 +69,14 @@ class GanttHeader(QWidget):
         self.view = view
         self.setFixedHeight(HEADER_H)
 
+    def geo(self) -> "_Geometry":
+        """チャートと同じ幅で日付→x を計算する（見出しは縦スクロールバーの上まで広いが、その部分は空白）。"""
+        return self.view.geo()
+
     def paintEvent(self, _ev):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.WHITE))
-        g = self.view.geometry_for(self.width() - self.view.scrollbar_w())
+        g = self.geo()
         fm = QFontMetrics(self.font())
         p.setPen(QColor(theme.TEXT_MUTED))
         p.drawText(QRectF(12, 0, NAME_W, HEADER_H), Qt.AlignVCenter | Qt.AlignLeft, "カテゴリ・タスク")
@@ -120,6 +124,7 @@ class GanttHeader(QWidget):
 
 class GanttView(QWidget):
     edit_requested = Signal(object)  # 自分のタスク（Task）
+    resized = Signal()  # 幅が変わった（縦スクロールバーが出た・消えたときも。見出しを描き直す）
 
     def __init__(self, state: AppState, parent=None):
         super().__init__(parent)
@@ -166,11 +171,11 @@ class GanttView(QWidget):
         self.setMinimumHeight(max(len(rows), 1) * ROW_H + 8)
         self.update()
 
-    # --- 位置 ---
-    def scrollbar_w(self) -> int:
-        """見出しの幅とそろえるため、縦スクロールバーの分を返す（見出しはスクロール領域の外にある）。"""
-        return max(self.parentWidget().width() - self.width(), 0) if self.parentWidget() else 0
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.resized.emit()
 
+    # --- 位置 ---
     def geometry_for(self, width: float) -> _Geometry:
         return _Geometry(self.start, self.end, width)
 
@@ -463,6 +468,7 @@ class PlanTab(QWidget):
 
         self.view = GanttView(state)
         self.header = GanttHeader(self.view)
+        self.view.resized.connect(self.header.update)
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.view)
         self.scroll.setWidgetResizable(True)

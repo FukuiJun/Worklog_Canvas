@@ -206,3 +206,32 @@ def test_unreadable_member_message(win, monkeypatch):
     monkeypatch.setattr(team, "load_members", broken)
     tab.reload()
     assert not tab.err.isHidden() and "幽霊" in tab.err.text()
+
+
+def test_header_lines_up_with_chart_when_scrollbar_shows(win, sample_folder):
+    """縦スクロールバーが出ても、見出しの日付とチャートの日付が同じ横位置になる（右ほどずれない）。"""
+    import datetime as dt
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+    from worklog_canvas.core.models import Task
+    repo = win.state.own_repo
+    for k in range(30):  # 行を増やして縦スクロールバーを出す
+        repo.add_task(Task(id="", name=f"追加{k}", category="治具", start_date=TODAY,
+                           planned_end=TODAY + dt.timedelta(days=10)))
+    win.state.tasks_changed.emit()
+    tab = win.plan
+    repaints = []
+    tab.header.update = lambda *a: repaints.append(True)  # 幅が変わったら見出しを描き直す
+    tab.reload()
+    QApplication.processEvents()
+    assert tab.scroll.verticalScrollBar().isVisible()
+    from worklog_canvas.core import plan as core_plan
+    for unit in core_plan.UNITS:
+        tab.set_unit(unit)
+        QApplication.processEvents()
+        hg, vg = tab.header.geo(), tab.view.geo()
+        for d in (vg.start, vg.start + dt.timedelta(days=40), vg.end):
+            hx = tab.header.mapToGlobal(QPoint(round(hg.x(d)), 0)).x()
+            vx = tab.view.mapToGlobal(QPoint(round(vg.x(d)), 0)).x()
+            assert hx == vx, (unit, d)
+    assert repaints
